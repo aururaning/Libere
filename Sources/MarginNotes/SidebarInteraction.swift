@@ -55,7 +55,7 @@ extension UTType { static let liberePage = UTType(exportedAs:"app.marginnotes.pa
         guard point.x.isFinite, point.y.isFinite else { return false }
         if isPageDrop(providers) {
             guard let id = store.draggingPageID else { return false }
-            return store.workspace.canPlace(id, at: placement(at: point))
+            return store.treeIndex.canPlace(id, at: placement(at: point))
         }
         guard let target, store.workspace.notes.contains(where: { $0.id == target && !$0.deleted }) else { return false }
         return !fileProviders(providers).isEmpty

@@ -255,14 +255,17 @@ import MarginCore
     /// Selection owns wheel routing throughout the page, independent of hover.
     @discardableResult func routeAttachmentScroll(at point: NSPoint, in eventWindow: NSWindow?, delta: CGSize, precise: Bool) -> Bool {
         guard let window, eventWindow === window, !liveMagnifying, pointerInteraction?.isPressed != true,
-              SelectionWheel.owns(point, in: eventWindow, scroll: self), pointerInteraction != nil else { return false }
+              SelectionWheel.owns(point, in: eventWindow, scroll: self), let interaction = pointerInteraction else { return false }
         let page = pageID
-        if let id = pointerInteraction?.selectedScrollBlockID, let scope = SelectionWheel.scope(id, in: host),
-           SelectionWheel.scrollContent(in: scope, delta: delta, precise: precise, point: point, fallback: { [weak self] in
-               guard let self, self.pageID == page, self.pointerInteraction?.selectedScrollBlockID == id,
-                     self.window === window else { return }
-               _ = self.scrollPaper(delta: delta, precise: precise)
-           }) { return true }
+        if let id = interaction.selectedScrollBlockID, let scope = SelectionWheel.scope(id, in: host) {
+            let allowOuterAtBoundary = interaction.scrollOuterAtBoundary
+            let handled = SelectionWheel.scrollContent(in: scope, delta: delta, precise: precise, point: point, fallback: { [weak self, weak interaction] in
+                guard let self, let interaction, interaction.scrollOuterAtBoundary, self.pageID == page,
+                      interaction.selectedScrollBlockID == id, self.window === window else { return }
+                _ = self.scrollPaper(delta: delta, precise: precise)
+            })
+            if handled || !allowOuterAtBoundary { return true }
+        }
         _ = scrollPaper(delta: delta, precise: precise)
         return true
     }

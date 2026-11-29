@@ -51,6 +51,15 @@ import SwiftUI
               && (direction < 0 ? outer.contentView.bounds.minY > outerAtBoundary.y : outer.contentView.bounds.minY < outerAtBoundary.y),
               "Both directional boundaries chain to the folder page without changing inner selection or position")
     }
+    store.scrollOuterCanvasAtBlockBoundary = false
+    let lockedOuter = outer.contentView.bounds.origin
+    for _ in 0..<6 {
+        check(marker.routeScroll(at: point(), in: window, delta: CGSize(width: 0, height: -80), precise: true),
+              "When boundary hand-off is disabled, wheel events stay consumed by the selected block")
+    }
+    check(outer.contentView.bounds.origin == lockedOuter,
+          "Disabling boundary hand-off keeps the outer page fixed when scrolling past the selected block boundary")
+    store.scrollOuterCanvasAtBlockBoundary = true
     store.folderBlockSelection = nil
     check(marker.routeScroll(at: point(), in: window, delta: CGSize(width: 0, height: -40), precise: false)
           && outer.contentView.bounds.minY > outerBefore.y,

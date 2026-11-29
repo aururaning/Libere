@@ -257,7 +257,7 @@ struct ClipboardMoveHistoryPlan: Sendable {
     var body: some View {
         if let status = coordinator.status {
             HStack(spacing: 8) {
-                if coordinator.isBusy { ProgressView().controlSize(.small) }
+                if coordinator.isBusy { ProgressView().progressViewStyle(.linear).frame(width: 84) }
                 Text(status).font(.system(size: 14))
                 if !coordinator.isBusy { Button("关闭") { coordinator.clearStatus() }.buttonStyle(.plain) }
             }.padding(.horizontal, 14).padding(.vertical, 10)

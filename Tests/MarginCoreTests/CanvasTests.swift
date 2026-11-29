@@ -165,4 +165,48 @@ final class CanvasTests: XCTestCase {
             XCTAssertEqual(ClipboardArchive.category(for: "sample." + ext), "文档")
         }
     }
+    func testWorkspaceTreeIndexAndNonCollidingFolderMove() throws {
+        var workspace = Workspace()
+        let rootA = Note(title: "大文件夹", folder: true)
+        let rootB = Note(title: "目标文件夹", folder: true)
+        workspace.notes.append(contentsOf: [rootA, rootB])
+        var parentID = rootA.id
+        var allIDs: [UUID] = [rootA.id]
+        for i in 0..<200 {
+            let child = Note(title: "子项\(i)", parent: parentID, folder: i % 10 == 0)
+            workspace.notes.append(child)
+            allIDs.append(child.id)
+            if child.isFolder { parentID = child.id }
+        }
+        let index = WorkspaceTreeIndex(workspace: workspace)
+        XCTAssertTrue(index.canPlace(rootA.id, at: .inside(rootB.id)))
+        XCTAssertFalse(index.canPlace(rootA.id, at: .inside(allIDs.last!)))
+        XCTAssertEqual(index.liveSubtree(rootA.id), Set(allIDs))
+
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("LibereFolderMove-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        try FileManager.default.createDirectory(at: temp.appendingPathComponent("DirA"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: temp.appendingPathComponent("DirB"), withIntermediateDirectories: true)
+        try Data("a".utf8).write(to: temp.appendingPathComponent("DirA/5jia.pdf"))
+        try Data("b".utf8).write(to: temp.appendingPathComponent("DirB/5jia.pdf"))
+        try FileManager.default.createDirectory(at: temp.appendingPathComponent("目标"), withIntermediateDirectories: true)
+
+        let virtualFolder = Note(title: "虚拟目录", folder: true)
+        let destFolder = Note(title: "目标", folder: true)
+        var destCopy = destFolder; destCopy.managedDirectoryPath = "目标"
+        var page1 = Note(title: "P1", parent: virtualFolder.id)
+        var b1 = Block(.pdf, frame: Rect(0, 0, 100, 100)); b1.relativeFilePath = "DirA/5jia.pdf"
+        page1.blocks = [b1]
+        var page2 = Note(title: "P2", parent: virtualFolder.id)
+        var b2 = Block(.pdf, frame: Rect(0, 0, 100, 100)); b2.relativeFilePath = "DirB/5jia.pdf"
+        page2.blocks = [b2]
+        let before = Workspace(notes: [virtualFolder, destCopy, page1, page2])
+        var candidate = before
+        candidate.notes[0].parentID = destCopy.id
+        let tx = try FileHierarchyTransaction.plan(from: before, to: &candidate, root: temp)
+        try tx.execute(at: temp)
+        try tx.finish(at: temp)
+        XCTAssertEqual(Set(tx.moves.map(\.destination)).count, tx.moves.count)
+    }
 }

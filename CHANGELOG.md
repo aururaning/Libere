@@ -1,5 +1,13 @@
 # 版本更新日志
 
+## 0.7.6（build 36）· 2026-11-29
+
+- **滚轮边界穿透可配置**：侧栏菜单及「存储位置与设置」新增「选中块滑到底/顶后继续滑动画布」开关（`LibereScrollOuterCanvasAtBlockBoundary`），关闭后选中内容块或文件夹介绍滑到边界时不再带动画布/外层页面滑动。
+- **O(1) 文件夹树索引与大文件夹拖拽修复**：新增基于欧拉序区间的 `WorkspaceTreeIndex`，将侧栏拖拽悬停、子树查询与可见节点展开降至 `O(1)`/`O(V)`；修复 `FileHierarchyTransaction.plan` 在移动含同名子文件或虚拟目录的文件夹时退化为批内自冲突误报「目标位置已存在同名文件或文件夹」的缺陷，并消除路径重排中的重复排序开销。
+- **耗时操作线性进度条提示**：为大文件夹与多文件层级移动、剪贴板批量粘贴与移动新增线性进度条与进度计数提示。
+- 验证：207 项 XCTest、3098 项原生检查、18 项桥接测试与 Mac SDK 构建全部通过。
+
+
 ## 0.7.5（build 35）· 2026-11-29
 
 - **Markdown 与离线 LaTeX 公式增强**：补全 `\dots` 全系列（`\dots`/`\dotsb`/`\dotsc`/`\dotsi`/`\dotsm`/`\dotso`/`\hdots`/`\iddots`）、双竖线 `\|`、否定 `\not`、上下装饰与可伸缩箭头（`\xrightarrow`/`\xleftarrow`）、`\boxed`、`\cancel`、`\textcolor`、`\phantom`、`\pmod`、扩展文字/算子命令、嵌套数学环境（`align`/`equation`/`split`/`array`/`rcases`/`dcases` 及可选行距）、行内 `%` 注释与 Markdown 独立数学环境块识别。

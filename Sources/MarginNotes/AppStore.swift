@@ -11,7 +11,16 @@ enum EditorTool: String, CaseIterable {
     var icon: String { switch self { case .select: return "cursorarrow"; case .text: return "textformat"; case .ink: return "pencil.tip"; case .anchor: return "text.bubble" } }
 }
 @MainActor final class AppStore: ObservableObject {
-    @Published var workspace: Workspace
+    @Published var workspace: Workspace {
+        didSet { cachedTreeIndex = nil }
+    }
+    private var cachedTreeIndex: WorkspaceTreeIndex?
+    var treeIndex: WorkspaceTreeIndex {
+        if let cachedTreeIndex { return cachedTreeIndex }
+        let index = WorkspaceTreeIndex(workspace: workspace)
+        cachedTreeIndex = index
+        return index
+    }
     @Published var selection: UUID? {
         willSet {
             if newValue != selection {
@@ -65,6 +74,9 @@ enum EditorTool: String, CaseIterable {
     @Published var confirmSubtreeDeletion = true {
         didSet { preferences.set(confirmSubtreeDeletion, forKey:"LibereConfirmSubtreeDeletion") }
     }
+    @Published var scrollOuterCanvasAtBlockBoundary = true {
+        didSet { preferences.set(scrollOuterCanvasAtBlockBoundary, forKey: "LibereScrollOuterCanvasAtBlockBoundary") }
+    }
     @Published var snap = true
     @Published var grid = true
     @Published var search = ""
@@ -72,6 +84,12 @@ enum EditorTool: String, CaseIterable {
     @Published var revealBlockID: UUID?
     @Published var message: String?
     @Published var saveStatus = "已保存到本机"
+    struct OperationProgress: Equatable {
+        var title: String
+        var completed: Int? = nil
+        var total: Int? = nil
+    }
+    @Published var operationProgress: OperationProgress?
     @Published var cloudStatus = "本地资料库"
     @Published var formulaEditor: Block?
     @Published var readerBlock: Block?
@@ -179,6 +197,7 @@ enum EditorTool: String, CaseIterable {
     init(root: URL? = nil, preferences: UserDefaults = .standard, prepared: StartupState? = nil) throws {
         self.preferences = preferences
         confirmSubtreeDeletion = preferences.object(forKey:"LibereConfirmSubtreeDeletion") as? Bool ?? true
+        scrollOuterCanvasAtBlockBoundary = preferences.object(forKey: "LibereScrollOuterCanvasAtBlockBoundary") as? Bool ?? true
         let args = ProcessInfo.processInfo.arguments
         let override = args.firstIndex(of: "--data-dir").flatMap { $0 + 1 < args.count ? URL(fileURLWithPath: args[$0 + 1]) : nil }
         let directory = root ?? override ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("MarginNotes")
@@ -728,7 +747,14 @@ enum EditorTool: String, CaseIterable {
             next.notes[i].touch(device); next.pending.insert("page_" + next.notes[i].id.uuidString); changed.insert(next.notes[i].id)
         }
         let nextHistory = history(changed)
+        if transaction.moves.count >= 5 || changed.count >= 10 {
+            operationProgress = OperationProgress(title: "正在移动文件夹与更新索引…", completed: 0, total: max(1, transaction.moves.count))
+        }
+        defer { operationProgress = nil }
         try transaction.execute(at: repository.root)
+        if operationProgress != nil {
+            operationProgress = OperationProgress(title: "正在保存索引与撤销记录…", completed: transaction.moves.count, total: max(1, transaction.moves.count))
+        }
         do {
             try persistWorkspace(next)
             try Repository.writeAtomically(JSONEncoder().encode(nextHistory), to: historyURL)

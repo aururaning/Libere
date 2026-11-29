@@ -196,6 +196,7 @@ struct NoteTree: Identifiable {
                     Button("导入索引与批注") { importingBackup = true; showingImporter = true }
                     Button("Agent 接入…",action:openAgent)
                     Toggle("删除含子项时提示",isOn:$store.confirmSubtreeDeletion)
+                    Toggle("选中块滑到底/顶后继续滑动画布", isOn: $store.scrollOuterCanvasAtBlockBoundary)
                     Divider()
                     Button("启用 iCloud") { store.enableCloud() }
                     Button("存储位置…", action: openStorage)
@@ -210,12 +211,19 @@ struct NoteTree: Identifiable {
         }
     }
     private var sidebarItems: [(note: Note, depth: Int, hasChildren: Bool)] {
+        let index = store.treeIndex
         var result: [(note: Note, depth: Int, hasChildren: Bool)] = []
-        func visit(_ tree: NoteTree, depth: Int) {
-            result.append((tree.note, depth, tree.children != nil))
-            if store.expandedPages.contains(tree.id) { for child in tree.children ?? [] { visit(child, depth: depth + 1) } }
+        result.reserveCapacity(index.noteByID.count)
+        var visited: Set<UUID> = []
+        func visit(_ note: Note, depth: Int) {
+            guard visited.insert(note.id).inserted else { return }
+            let children = index.children(of: note.id)
+            result.append((note, depth, !children.isEmpty))
+            if store.expandedPages.contains(note.id) {
+                for child in children { visit(child, depth: depth + 1) }
+            }
         }
-        for root in NoteTree.build(store.workspace) { visit(root, depth: 0) }
+        for root in index.children(of: nil) { visit(root, depth: 0) }
         return result
     }
     private func row(_ note: Note) -> some View {
@@ -325,6 +333,17 @@ struct NoteTree: Identifiable {
         HStack(spacing: 8) {
             Circle().fill(store.saveStatus == "已保存到本机" ? Palette.accent : Color.secondary).frame(width: 5, height: 5)
             Text(store.saveStatus)
+            if let progress = store.operationProgress {
+                Divider().frame(height: 12)
+                if let completed = progress.completed, let total = progress.total, total > 0 {
+                    ProgressView(value: Double(min(completed, total)), total: Double(total))
+                        .progressViewStyle(.linear).frame(width: 110)
+                    Text("\(progress.title) (\(completed)/\(total))").lineLimit(1)
+                } else {
+                    ProgressView().progressViewStyle(.linear).frame(width: 90)
+                    Text(progress.title).lineLimit(1)
+                }
+            }
             Spacer()
             Button { if store.cloud == nil { store.enableCloud() } else { Task { await store.cloud?.refresh(); await store.maintainICloudFiles() } } } label: {
                 Label(store.cloudStatus, systemImage: "icloud")

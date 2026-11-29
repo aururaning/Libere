@@ -95,9 +95,9 @@ private struct SidebarDragPayload: Codable {
         guard let store, let destination else { return [] }
         let point = convert(sender.draggingLocation, from: nil)
         if let id = sourcePage(sender.draggingPasteboard) {
-            guard store.workspace.canPlace(id, at: destination.placement(at: point)) else { destination.clearOwnHighlight(); return [] }
-            if store.draggingPageID != id { store.draggingPageID = id }
             let placement = destination.placement(at: point)
+            guard store.treeIndex.canPlace(id, at: placement) else { destination.clearOwnHighlight(); return [] }
+            if store.draggingPageID != id { store.draggingPageID = id }
             if store.pageDropPlacement != placement { store.pageDropPlacement = placement }
             return .move
         }

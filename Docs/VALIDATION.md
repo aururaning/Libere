@@ -1,6 +1,6 @@
-# 当前验证：Libere 0.7.5（build 35）
+# 当前验证：Libere 0.7.6（build 36）
 
-206 项 XCTest、3091 项原生检查、18 项桥接测试、离线 WebKit 公式排版及 macOS SDK 构建全部通过。覆盖纵向画布自适应、文本框命中隔离、PDF 画布/全屏页码同步与缩略图跳页、连续等比例缩放、Office 三件套 QuickLook 预览与外部打开，以及扩展 LaTeX 语法，详见 [VALIDATION-0.7.5.md](VALIDATION-0.7.5.md)。下方保留历史版本记录；后续不再开发或验证原生 iPad 端。
+207 项 XCTest、3098 项原生检查、18 项桥接测试及 macOS SDK 构建全部通过。覆盖 `O(1)` 文件夹树索引、`FileHierarchyTransaction` 无自冲突大文件夹移动、滚轮边界穿透开关、线性进度条，以及 0.7.5 的 Office 预览、PDF 同源翻页与扩展 LaTeX 语法，详见 [VALIDATION-0.7.6.md](VALIDATION-0.7.6.md)。下方保留历史版本记录；后续不再开发或验证原生 iPad 端。
 
 # 验证记录 · Libere 0.7.1
 

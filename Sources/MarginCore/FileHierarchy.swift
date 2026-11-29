@@ -75,18 +75,42 @@ public struct FileHierarchyTransaction: Codable {
         return components.joined(separator: "/")
     }
     private static func joined(_ base: String, _ name: String) -> String { base.isEmpty ? name : base + "/" + name }
-    private static func rewrite(_ path: String, with moves: [Move]) -> String {
-        guard let move = moves.sorted(by: { $0.source.count > $1.source.count }).first(where: { path == $0.source || path.hasPrefix($0.source + "/") }) else { return path }
+    private static func rewrite(_ path: String, withSortedMoves sortedMoves: [Move]) -> String {
+        guard let move = sortedMoves.first(where: { path == $0.source || path.hasPrefix($0.source + "/") }) else { return path }
         return move.destination + path.dropFirst(move.source.count)
+    }
+    private static func rewrite(_ path: String, with moves: [Move]) -> String {
+        rewrite(path, withSortedMoves: moves.sorted(by: { $0.source.count > $1.source.count }))
     }
     public static func plan(from before: Workspace, to candidate: inout Workspace, root: URL,
                             restoringFilePaths: [UUID: String] = [:], restoringDirectoryPaths: [UUID: String] = [:]) throws -> Self {
         let id = UUID(), lookup = Dictionary(before.notes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var moves: [Move] = [], directories: Set<String> = []
+        var plannedSources: Set<String> = []
+        var plannedDestinations: Set<String> = []
         func add(_ source: String, _ destination: String) {
-            guard source != destination, !moves.contains(where: { $0.source == source }) else { return }
+            guard source != destination, plannedSources.insert(source).inserted else { return }
             let stage = ".libere-move-" + UUID().uuidString
             moves.append(Move(source: source, destination: destination, staging: stage))
+            plannedDestinations.insert(destination.precomposedStringWithCanonicalMapping.lowercased())
+        }
+        func uniqueDestination(base parentDir: String, preferred: String, root: URL) -> String {
+            var candidatePath = joined(parentDir, preferred)
+            let normalized = candidatePath.precomposedStringWithCanonicalMapping.lowercased()
+            if !plannedDestinations.contains(normalized) && !FileManager.default.fileExists(atPath: root.appendingPathComponent(candidatePath).path) {
+                return candidatePath
+            }
+            let ext = (preferred as NSString).pathExtension
+            let stem = ext.isEmpty ? preferred : (preferred as NSString).deletingPathExtension
+            for suffix in 2...10_000 {
+                let name = ext.isEmpty ? "\(stem) (\(suffix))" : "\(stem) (\(suffix)).\(ext)"
+                candidatePath = joined(parentDir, name)
+                let key = candidatePath.precomposedStringWithCanonicalMapping.lowercased()
+                if !plannedDestinations.contains(key) && !FileManager.default.fileExists(atPath: root.appendingPathComponent(candidatePath).path) {
+                    return candidatePath
+                }
+            }
+            return candidatePath
         }
         let changed = candidate.notes.filter { note in
             guard let old = lookup[note.id] else { return false }
@@ -146,22 +170,32 @@ public struct FileHierarchyTransaction: Codable {
                     directories.insert(target)
                 }
                 let ids = before.descendants(note.id)
+                let movedSource = old.managedDirectoryPath.flatMap { plannedSources.contains($0) ? $0 : nil }
                 let owned = before.notes.filter { ids.contains($0.id) }.flatMap(\.blocks)
                     .filter { $0.reference == nil }.compactMap(\.relativeFilePath)
                 let childDirectories = before.notes.filter { $0.id != note.id && ids.contains($0.id) }
                     .compactMap(\.managedDirectoryPath).filter { FileManager.default.fileExists(atPath: root.appendingPathComponent($0).path) }
-                // Including directory entries themselves keeps their names in the
-                // relative layout when a virtual category acquires a real folder.
-                let common = commonDirectory(owned + childDirectories)
-                for path in Set(childDirectories) {
-                    if let source = old.managedDirectoryPath, path.hasPrefix(source + "/"), moves.contains(where: { $0.source == source }) { continue }
-                    let suffix = common.map { String(path.dropFirst($0.count + 1)) } ?? (path as NSString).lastPathComponent
-                    add(path, joined(target, suffix))
+                let externalDirs = Set(childDirectories).filter { path in
+                    if let movedSource, path == movedSource || path.hasPrefix(movedSource + "/") { return false }
+                    return true
                 }
-                for path in Set(owned) {
-                    if let source = old.managedDirectoryPath, path.hasPrefix(source + "/"), moves.contains(where: { $0.source == source }) { continue }
-                    let suffix = common.map { String(path.dropFirst($0.count + 1)) } ?? (path as NSString).lastPathComponent
-                    add(path, joined(target, suffix))
+                let externalOwned = Set(owned).filter { path in
+                    if let movedSource, path == movedSource || path.hasPrefix(movedSource + "/") { return false }
+                    if externalDirs.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) { return false }
+                    return true
+                }
+                if !externalDirs.isEmpty || !externalOwned.isEmpty {
+                    let common = commonDirectory(Array(externalOwned) + Array(externalDirs))
+                    for path in externalDirs.sorted() {
+                        let suffix = common.map { String(path.dropFirst($0.count + 1)) } ?? (externalDirs.count + externalOwned.count > 1 ? path : (path as NSString).lastPathComponent)
+                        let dest = uniqueDestination(base: target, preferred: suffix, root: root)
+                        add(path, dest)
+                    }
+                    for path in externalOwned.sorted() {
+                        let suffix = common.map { String(path.dropFirst($0.count + 1)) } ?? (externalDirs.count + externalOwned.count > 1 ? path : (path as NSString).lastPathComponent)
+                        let dest = uniqueDestination(base: target, preferred: suffix, root: root)
+                        add(path, dest)
+                    }
                 }
                 if let i = candidate.notes.firstIndex(where: { $0.id == note.id }) { candidate.notes[i].managedDirectoryPath = target }
             }
@@ -172,6 +206,7 @@ public struct FileHierarchyTransaction: Codable {
             for block in before.notes.flatMap(\.blocks) {
                 guard let source = block.relativeFilePath, let destination = restoringFilePaths[block.fileIdentity] else { continue }
                 moves.removeAll { $0.source == source }
+                plannedSources.remove(source)
                 add(source, destination)
             }
         }
@@ -185,12 +220,13 @@ public struct FileHierarchyTransaction: Codable {
                   ReferencePath.resolve(move.source, inside: root) != nil,
                   ReferencePath.resolve(move.destination, inside: root) != nil else { throw FileIndexError.outsideLibrary }
         }
+        let sortedMoves = moves.sorted { $0.source.count > $1.source.count }
         for i in candidate.notes.indices {
-            if let path = candidate.notes[i].managedDirectoryPath { candidate.notes[i].managedDirectoryPath = rewrite(path, with: moves) }
-            if let path = candidate.notes[i].managedFilePath { candidate.notes[i].managedFilePath = rewrite(path, with: moves) }
+            if let path = candidate.notes[i].managedDirectoryPath { candidate.notes[i].managedDirectoryPath = rewrite(path, withSortedMoves: sortedMoves) }
+            if let path = candidate.notes[i].managedFilePath { candidate.notes[i].managedFilePath = rewrite(path, withSortedMoves: sortedMoves) }
             for b in candidate.notes[i].blocks.indices {
                 if let path = candidate.notes[i].blocks[b].relativeFilePath {
-                    let next = rewrite(path, with: moves)
+                    let next = rewrite(path, withSortedMoves: sortedMoves)
                     candidate.notes[i].blocks[b].relativeFilePath = next
                     if path != next { candidate.notes[i].blocks[b].assetName = (next as NSString).lastPathComponent }
                 }

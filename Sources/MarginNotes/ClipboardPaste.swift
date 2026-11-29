@@ -158,7 +158,7 @@ extension AppStore {
     var body: some View {
         if let status = coordinator.status {
             HStack(spacing: 8) {
-                if coordinator.pendingCount > 0 { ProgressView().controlSize(.small) }
+                if coordinator.pendingCount > 0 { ProgressView().progressViewStyle(.linear).frame(width: 84) }
                 Text(status).font(.system(size: 14))
             }.padding(.horizontal, 14).padding(.vertical, 10)
                 .background(.regularMaterial, in: Capsule()).padding(16)

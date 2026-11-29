@@ -63,6 +63,7 @@ import MarginCore
         }
         return true
     }
+    var scrollOuterAtBoundary: Bool { store?.scrollOuterCanvasAtBlockBoundary ?? true }
     var selectedScrollBlockID: UUID? {
         guard let store, let block = store.block, block.collapsed != true, block.kind != .formula,
               block.kind != .link || block.linkMode == .html || block.linkMode == .browser else { return nil }

@@ -44,10 +44,17 @@ public extension Workspace {
         return Set(notes.indices.filter { notes[$0] != previous[$0] }.map { notes[$0].id })
     }
     func liveSubtree(_ id: UUID) -> Set<UUID> {
+        var childrenByParent: [UUID: [UUID]] = [:]
+        var alive: Set<UUID> = []
+        for note in notes where !note.deleted {
+            alive.insert(note.id)
+            if let parent = note.parentID { childrenByParent[parent, default: []].append(note.id) }
+        }
+        guard alive.contains(id) else { return [] }
         var ids: Set<UUID> = [], pending = [id]
         while let next = pending.popLast() {
-            guard !ids.contains(next), notes.contains(where: { $0.id == next && !$0.deleted }) else { continue }
-            ids.insert(next); pending += children(next).map(\.id)
+            guard ids.insert(next).inserted else { continue }
+            pending.append(contentsOf: childrenByParent[next] ?? [])
         }
         return ids
     }

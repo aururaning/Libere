@@ -142,12 +142,16 @@ import WebKit
     func routeScroll(at point: NSPoint, in eventWindow: NSWindow?, delta: CGSize, precise: Bool) -> Bool {
         guard let store, store.selection == pageID, eventWindow === window, let outer = enclosingScrollView,
               SelectionWheel.owns(point, in: eventWindow, scroll: outer), let content = outer.documentView else { return false }
-        if store.folderBlockSelection == pageID, let scope = SelectionWheel.scope(pageID, in: content),
-           SelectionWheel.scrollContent(in: scope, delta: delta, precise: precise, point: point, fallback: { [weak self, weak outer] in
-               guard let self, let outer, let current = self.store, current.selection == self.pageID,
-                     current.folderBlockSelection == self.pageID, outer.window === eventWindow else { return }
-               SelectionWheel.scrollPage(outer, delta: delta, precise: precise)
-           }) { return true }
+        if store.folderBlockSelection == pageID, let scope = SelectionWheel.scope(pageID, in: content) {
+            let allowOuterAtBoundary = store.scrollOuterCanvasAtBlockBoundary
+            let handled = SelectionWheel.scrollContent(in: scope, delta: delta, precise: precise, point: point, fallback: { [weak self, weak outer] in
+                guard let self, let outer, let current = self.store, current.scrollOuterCanvasAtBlockBoundary,
+                      current.selection == self.pageID, current.folderBlockSelection == self.pageID,
+                      outer.window === eventWindow else { return }
+                SelectionWheel.scrollPage(outer, delta: delta, precise: precise)
+            })
+            if handled || !allowOuterAtBoundary { return true }
+        }
         SelectionWheel.scrollPage(outer, delta: delta, precise: precise)
         return true
     }
