@@ -5,7 +5,7 @@ public enum AttachmentFormat: CaseIterable, Sendable {
 
     public var extensions: [String] {
         switch self {
-        case .source: return ["py", "swift", "js", "ts", "css", "sh", "r", "jl", "c", "h", "cpp", "java", "rs", "go", "sql", "txt", "log", "json", "yaml", "yml", "toml", "xml", "csv", "tsv"]
+        case .source: return ["py", "swift", "js", "jsx", "ts", "tsx", "css", "sh", "r", "jl", "c", "h", "cc", "cpp", "hpp", "java", "kt", "kts", "scala", "rs", "go", "rb", "php", "lua", "cs", "dart", "vue", "svelte", "sql", "txt", "log", "json", "yaml", "yml", "toml", "xml", "csv", "tsv", "ini", "cfg", "conf", "env", "tex", "bib", "rst", "org"]
         case .markdown: return ["md", "markdown"]
         case .html: return ["html", "htm"]
         case .notebook: return ["ipynb"]
@@ -25,6 +25,35 @@ public enum AttachmentFormat: CaseIterable, Sendable {
         guard let match = Self.allCases.first(where: { $0.extensions.contains(ext) }) else { return nil }
         self = match
     }
+}
+
+public enum OfficeFileFormat: CaseIterable, Equatable, Sendable {
+    case word, powerpoint, excel
+
+    public var extensions: [String] {
+        switch self {
+        case .word: return ["doc", "docx"]
+        case .powerpoint: return ["ppt", "pptx"]
+        case .excel: return ["xls", "xlsx"]
+        }
+    }
+
+    public init?(filename: String) {
+        let ext = (filename as NSString).pathExtension.lowercased()
+        guard let match = Self.allCases.first(where: { $0.extensions.contains(ext) }) else { return nil }
+        self = match
+    }
+
+    public var title: String {
+        switch self {
+        case .word: return "Word 文档"
+        case .powerpoint: return "PowerPoint 演示文稿"
+        case .excel: return "Excel 表格"
+        }
+    }
+}
+
+extension AttachmentFormat {
 
     public enum PreviewError: LocalizedError {
         case encoding, notebook, image

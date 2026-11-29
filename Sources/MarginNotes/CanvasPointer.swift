@@ -47,6 +47,7 @@ import MarginCore
     @Published private(set) var preview: Preview?
     var isPressed: Bool { press != nil }
     var editingBlockID: UUID? { store?.editingBlockID }
+    var interactingBlockID: UUID? { store?.interactingBlockID }
     var selectedBlockID: UUID? { store?.blockSelection }
     var pressedBlockID: UUID? { press?.blockID }
     var allowsTouchSelection: Bool { store?.tool == .select || store?.tool == .text }

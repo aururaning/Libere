@@ -32,6 +32,9 @@ import SwiftUI
         for y in [12.0, 35.0, 60.0] {
             let point = text.convert(CGPoint(x: 40, y: y), to: nil)
             check(viewport.pointerArea(at: point, in: window) == nil, "The first three text lines are not intercepted as block dragging at zoom \(scale)")
+            let nativeHit = host.hitTest(host.superview?.convert(point, from: nil) ?? point)
+            check(nativeHit === text || nativeHit?.isDescendant(of: text) == true,
+                  "Top lines hit the live NSTextView directly even at scaled zoom \(scale)")
         }
         text.setSelectedRange(NSRange(location: 2, length: 1)); store.selectAllFocused(in: window)
         check(text.selectedRange().length == block.text.utf16.count, "Repeated Command A works in the already-focused editor")

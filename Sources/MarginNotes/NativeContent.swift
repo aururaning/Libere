@@ -18,6 +18,15 @@ import MarginCore
         guard !isHiddenOrHasHiddenAncestor, bounds.contains(convert(point, from: superview)) else { return nil }
         return self
     }
+    func containsVisiblePoint(_ point: NSPoint) -> Bool {
+        guard !isHiddenOrHasHiddenAncestor, bounds.contains(convert(point, from: nil)) else { return false }
+        var ancestor = superview
+        while let view = ancestor {
+            if let clip = view as? NSClipView, !clip.bounds.contains(clip.convert(point, from: nil)) { return false }
+            ancestor = view.superview
+        }
+        return true
+    }
     @objc func performInlineAction(_ sender: Any?) { if isEnabled { invoke() } }
 }
 @MainActor struct CanvasInlineButton: NSViewRepresentable {
@@ -63,6 +72,87 @@ import MarginCore
 }
 #endif
 
+#if os(macOS)
+@MainActor final class CanvasInlinePageTextField: NSTextField {
+    var ownerBlockID: UUID?
+    override var alignmentRectInsets: NSEdgeInsets { NSEdgeInsets() }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+@MainActor struct CanvasInlinePageField: NSViewRepresentable {
+    let page: Int
+    let pageCount: Int
+    let ownerBlockID: UUID
+    let onJump: (Int) -> Void
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+    func makeNSView(context: Context) -> CanvasInlinePageTextField {
+        let field = CanvasInlinePageTextField()
+        field.isBordered = true; field.bezelStyle = .roundedBezel
+        field.alignment = .center
+        field.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        field.delegate = context.coordinator
+        field.stringValue = String(page + 1)
+        field.setAccessibilityLabel("跳转到页码")
+        field.setAccessibilityIdentifier("block-pdf-page-input-" + ownerBlockID.uuidString)
+        return field
+    }
+    func updateNSView(_ field: CanvasInlinePageTextField, context: Context) {
+        context.coordinator.parent = self
+        field.ownerBlockID = ownerBlockID
+        if field.window?.firstResponder == nil || !(field.window?.firstResponder is NSTextView && (field.window?.firstResponder as? NSTextView)?.delegate === field) {
+            let expected = String(page + 1)
+            if field.stringValue != expected { field.stringValue = expected }
+        }
+    }
+    @MainActor final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: CanvasInlinePageField
+        init(_ parent: CanvasInlinePageField) { self.parent = parent }
+        private func commit(_ field: NSTextField) {
+            let trimmed = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let value = Int(trimmed), (1...max(1, parent.pageCount)).contains(value), parent.pageCount > 0 {
+                field.stringValue = String(value)
+                if value - 1 != parent.page { parent.onJump(value - 1) }
+            } else {
+                field.stringValue = String(parent.page + 1)
+            }
+        }
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            guard let field = control as? NSTextField else { return false }
+            if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+                commit(field); field.window?.makeFirstResponder(nil); return true
+            }
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+                field.stringValue = String(parent.page + 1)
+                field.window?.makeFirstResponder(nil); return true
+            }
+            return false
+        }
+        func controlTextDidEndEditing(_ obj: Notification) {
+            guard let field = obj.object as? NSTextField else { return }
+            commit(field)
+        }
+    }
+}
+#else
+@MainActor struct CanvasInlinePageField: View {
+    let page: Int
+    let pageCount: Int
+    let ownerBlockID: UUID
+    let onJump: (Int) -> Void
+    @ViewState private var draft = ""
+    var body: some View {
+        TextField("", text: $draft).multilineTextAlignment(.center).font(.caption2.monospacedDigit())
+            .textFieldStyle(.roundedBorder)
+            .onAppear { draft = String(page + 1) }
+            .onChange(of: page) { _, next in draft = String(next + 1) }
+            .onSubmit {
+                if let value = Int(draft.trimmingCharacters(in: .whitespaces)), (1...max(1, pageCount)).contains(value) {
+                    onJump(value - 1)
+                } else { draft = String(page + 1) }
+            }
+    }
+}
+#endif
+
 @MainActor struct MathPreview: View {
     let source: String
     var size: Double = 24
@@ -82,28 +172,26 @@ import MarginCore
 }
 @MainActor struct MathWebView: View {
     let html: String
-    var body: some View { VectorWebSurface { MathNativeWebView(html: html, pageScale: $0) } }
+    var body: some View { VectorWebSurface { MathNativeWebView(html: html) } }
 }
 final class HTMLState { var html = "" }
 #if os(macOS)
 @MainActor struct MathNativeWebView: NSViewRepresentable {
     let html: String
-    var pageScale: CGFloat = 1
     func makeCoordinator() -> HTMLState { HTMLState() }
     func makeNSView(context: Context) -> WKWebView { WKWebView() }
     func updateNSView(_ view: WKWebView, context: Context) {
-        WebVectorScale.apply(pageScale, to: view)
+        WebVectorScale.apply(to: view)
         if context.coordinator.html != html { context.coordinator.html = html; view.loadHTMLString(html, baseURL: nil) }
     }
 }
 #else
 @MainActor struct MathNativeWebView: UIViewRepresentable {
     let html: String
-    var pageScale: CGFloat = 1
     func makeCoordinator() -> HTMLState { HTMLState() }
     func makeUIView(context: Context) -> WKWebView { let view = WKWebView(); view.isOpaque = false; view.backgroundColor = .clear; return view }
     func updateUIView(_ view: WKWebView, context: Context) {
-        WebVectorScale.apply(pageScale, to: view)
+        WebVectorScale.apply(to: view)
         if context.coordinator.html != html { context.coordinator.html = html; view.loadHTMLString(html, baseURL: nil) }
     }
 }

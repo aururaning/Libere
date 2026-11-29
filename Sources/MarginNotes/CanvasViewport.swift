@@ -170,7 +170,7 @@ import MarginCore
         if pointerInteraction != nil { window?.acceptsMouseMovedEvents = true }
     }
     @objc private func windowLostFocus(_ notification: Notification) {
-        if notification.object as? NSWindow === window { pointerInteraction?.cancel() }
+        if notification.object as? NSWindow === window { pointerInteraction?.cancel(); endMagnifying() }
     }
     fileprivate func acceptsTouchSelection(at point: NSPoint) -> Bool {
         guard pointerInteraction?.allowsTouchSelection == true, let window,
@@ -209,6 +209,7 @@ import MarginCore
                         delta: CGSize(width: event.scrollingDeltaX, height: event.scrollingDeltaY), precise: event.hasPreciseScrollingDeltas)
                 }
                 if event.type == .leftMouseDown {
+                    if event.window === self.window, self.liveMagnifying { self.endMagnifying() }
                     if SelectionWheel.owns(event.locationInWindow, in: event.window, scroll: self),
                        !CanvasTitleEditing.commit(in: event.window, interaction: self.pointerInteraction) {
                         self.pointerInteraction?.cancel(); return true
@@ -305,6 +306,64 @@ import MarginCore
         contentView.scroll(to: next.origin); reflectScrolledClipView(contentView)
         return true
     }
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let fallback = super.hitTest(point), !isHiddenOrHasHiddenAncestor else { return nil }
+        let location = convert(convert(point, from: superview), to: nil)
+        guard contentView.bounds.contains(contentView.convert(location, from: nil)) else { return fallback }
+        // A hosting view can miss its rendered child at non-unit magnification.
+        // Deferring the canvas monitor is not enough: AppKit must receive the
+        // actual control as its hit target for both mouse and direct touch.
+        if let button = inlineButton(at: location) { return button }
+        if let interactive = activeInteractiveView(at: location, fallback: fallback) { return interactive }
+        return fallback
+    }
+    private func activeInteractiveView(at point: NSPoint, fallback: NSView) -> NSView? {
+        guard let pointerInteraction,
+              case .block(let id) = pointerInteraction.hit(at: paper.convert(point, from: nil)),
+              let scope = SelectionWheel.scope(id, in: host),
+              scope.bounds.contains(scope.convert(point, from: nil)) else { return nil }
+        if pointerInteraction.editingBlockID == id {
+            var pending = [scope as NSView]
+            while let view = pending.popLast() {
+                guard !view.isHiddenOrHasHiddenAncestor else { continue }
+                if let text = view as? NSTextView, text.isEditable,
+                   text.visibleRect.contains(text.convert(point, from: nil)) {
+                    if fallback === text || fallback.isDescendant(of: text) { return nil }
+                    return text.hitTest(text.superview?.convert(point, from: nil) ?? point) ?? text
+                }
+                pending.append(contentsOf: view.subviews)
+            }
+        } else if pointerInteraction.interactingBlockID == id {
+            var pending = [scope as NSView]
+            while let view = pending.popLast() {
+                guard !view.isHiddenOrHasHiddenAncestor else { continue }
+                if let web = view as? WKWebView, web.visibleRect.contains(web.convert(point, from: nil)) {
+                    if fallback === web || fallback.isDescendant(of: web) { return nil }
+                    return web.hitTest(web.superview?.convert(point, from: nil) ?? point) ?? web
+                }
+                pending.append(contentsOf: view.subviews)
+            }
+        }
+        return nil
+    }
+    private func inlineButton(at point: NSPoint) -> NSView? {
+        let owner: UUID
+        if let pointerInteraction {
+            guard case .block(let id) = pointerInteraction.hit(at: paper.convert(point, from: nil)) else { return nil }
+            owner = id
+        } else if let id = attachmentBlockID ?? (routesMagnification ? pageID : nil) { owner = id }
+        else { return nil }
+        var pending = [host as NSView]
+        while let view = pending.popLast() {
+            guard !view.isHiddenOrHasHiddenAncestor else { continue }
+            if let button = view as? CanvasInlineButtonControl, button.ownerBlockID == owner,
+               button.containsVisiblePoint(point) { return button }
+            if let field = view as? CanvasInlinePageTextField, field.ownerBlockID == owner,
+               field.bounds.contains(field.convert(point, from: nil)) { return field }
+            pending.append(contentsOf: view.subviews)
+        }
+        return nil
+    }
     /// SwiftUI's hosting hit test can disagree with the rendered geometry under
     /// NSScrollView magnification. Use real, explicit native surface bounds instead.
     /// Do not consume inline buttons, native text selection, anchors or scrollbars.
@@ -345,14 +404,6 @@ import MarginCore
             }
         }
         let target = pointerInteraction.hit(at: paper.convert(point, from: nil))
-        if case .block(let id) = target {
-            var controls = [host as NSView]
-            while let candidate = controls.popLast() {
-                if let button = candidate as? CanvasInlineButtonControl, button.ownerBlockID == id,
-                   !button.isHiddenOrHasHiddenAncestor, button.bounds.contains(button.convert(point, from: nil)) { return nil }
-                controls.append(contentsOf: candidate.subviews)
-            }
-        }
         if case .block(let id) = target, pointerInteraction.editingBlockID == id,
            let scope = SelectionWheel.scope(id, in: host), SelectionWheel.editorContains(point, in: scope) { return nil }
         if let surface = surfaces.first(where: { $0.area.accepts(target) }) { return PointerResolution(area: surface.area) }
@@ -450,15 +501,17 @@ import MarginCore
             setMagnification(scale, centeredAt: point)
         }
         if ending { endMagnifying() }
-        else {
-            // Some forwarded Sidecar streams omit an end phase. Release the old gesture
-            // after a short idle period so the next pinch cannot inherit stale state.
+        else if phase.isEmpty {
+            // Only unphased forwarded streams need an idle fallback. A normal
+            // phased pinch may pause without ending; do not commit/rebuild it mid-gesture.
             magnificationEndTask?.cancel()
             magnificationEndTask = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 180_000_000)
                 guard !Task.isCancelled else { return }
                 self?.endMagnifying()
             }
+        } else {
+            magnificationEndTask?.cancel(); magnificationEndTask = nil
         }
     }
     override func layout() {

@@ -4,6 +4,42 @@ import PDFKit
 import MarginCore
 #endif
 
+@MainActor enum PDFDocumentCache {
+    private struct Stamp: Equatable {
+        let modified: Date?
+        let size: UInt64?
+    }
+    private struct Entry {
+        let stamp: Stamp
+        let document: PDFDocument
+        var touchedAt: UInt64
+    }
+    private static var entries: [String: Entry] = [:]
+    private static var tick: UInt64 = 0
+    static func document(at url: URL) -> PDFDocument? {
+        let key = url.standardizedFileURL.path
+        let attrs = try? FileManager.default.attributesOfItem(atPath: key)
+        guard let modified = attrs?[.modificationDate] as? Date,
+              let size = (attrs?[.size] as? NSNumber)?.uint64Value else {
+            return PDFDocument(url: url)
+        }
+        let stamp = Stamp(modified: modified, size: size)
+        tick &+= 1
+        if var existing = entries[key], existing.stamp == stamp {
+            existing.touchedAt = tick; entries[key] = existing
+            return existing.document
+        }
+        guard let loaded = PDFDocument(url: url) else {
+            entries.removeValue(forKey: key); return nil
+        }
+        if entries.count >= 24, let oldest = entries.min(by: { $0.value.touchedAt < $1.value.touchedAt })?.key {
+            entries.removeValue(forKey: oldest)
+        }
+        entries[key] = Entry(stamp: stamp, document: loaded, touchedAt: tick)
+        return loaded
+    }
+}
+
 /// The paper coordinate system is independent of its preview frame, scroll position and zoom.
 @MainActor struct AttachmentSurface: View {
     @Environment(\.canvasRenderScale) private var outerRenderScale
@@ -17,16 +53,19 @@ import MarginCore
     var zoom = 1.0
     var resolutionScale = 1.0
     var zoomChanged: ((Double) -> Void)? = nil
+    var onRequestTextAnnotation: ((UUID?) -> Void)? = nil
     @ViewState private var pdfDocument: PDFDocument?
     @ViewState private var pdfPage: PDFPage?
     @ViewState private var image: AttachmentImage?
     @ViewState private var html: String?
+    @ViewState private var officeURL: URL?
     @ViewState private var paperSize = CGSize(width: 740, height: 600)
     @ViewState private var error: String?
     @ViewState private var selectedTextID: UUID?
     private var destination: InkDestination { InkDestination(noteID: noteID, blockID: block.id, page: page) }
     private var annotations: AttachmentPageAnnotations { block.annotations(on: page) }
-    private var isGenericFile: Bool { block.kind == .file && AttachmentFormat(filename: block.assetName) == nil }
+    private var isOfficeFile: Bool { block.kind == .file && OfficeFileFormat(filename: block.assetName) != nil }
+    private var isGenericFile: Bool { block.kind == .file && AttachmentFormat(filename: block.assetName) == nil && !isOfficeFile }
 
     var body: some View {
         GeometryReader { viewport in
@@ -37,8 +76,9 @@ import MarginCore
                 }
                 else { ContentUnavailableView("找不到文件索引", systemImage: "doc.questionmark") }
             } else if let error { ContentUnavailableView("暂时无法预览", systemImage: "doc.questionmark", description: Text(error)) }
-            else if pdfPage != nil || image != nil || html != nil {
-                let scale = max(0.001, (fitPage && block.kind == .pdf
+            else if pdfPage != nil || image != nil || html != nil || officeURL != nil {
+                let fitsBounds = (fitPage && block.kind == .pdf) || (isOfficeFile && zoomChanged != nil)
+                let scale = max(0.001, (fitsBounds
                     ? min(viewport.size.width / paperSize.width, viewport.size.height / paperSize.height)
                     : viewport.size.width / paperSize.width))
                 let documentScale = scale * (zoomChanged == nil ? 1 : ReaderDocumentLayout.scale(zoom))
@@ -80,6 +120,11 @@ import MarginCore
                     .allowsHitTesting(false)
                     .accessibilityLabel(block.assetName)
             }
+            if let officeURL {
+                OfficePreview(url: officeURL, interactive: zoomChanged != nil && !inkEnabled && !textEnabled)
+                    .frame(width: paperSize.width, height: paperSize.height)
+                    .allowsHitTesting(zoomChanged != nil && !inkEnabled && !textEnabled)
+            }
             paper(scale: scale)
                 .environment(\.canvasRenderScale, outerRenderScale * scale)
                 .frame(width: paperSize.width, height: paperSize.height)
@@ -102,10 +147,22 @@ import MarginCore
                         commitTextInput(id: selectedTextID)
                         selectedTextID = store.insertPageText(at: value.location, paper: paperSize, destination: destination, clickCount: 2)
                     }.exclusively(before: SpatialTapGesture().onEnded { _ in clearTextSelection() }))
+            } else if zoomChanged != nil && image != nil && !inkEnabled {
+                Color.clear.contentShape(Rectangle())
+                    .gesture(SpatialTapGesture(count: 2).onEnded { value in
+                        if let created = store.insertPageText(at: value.location, paper: paperSize, destination: destination, clickCount: 2) {
+                            selectedTextID = created
+                            onRequestTextAnnotation?(created)
+                        }
+                    })
             }
             ForEach(annotations.texts) { text in
                 PageTextCard(store: store, destination: destination, annotation: text, editing: textEnabled,
-                             selection: $selectedTextID, paper: paperSize, scale: scale * resolutionScale)
+                             selection: $selectedTextID, paper: paperSize, scale: scale * resolutionScale,
+                             requestEdit: zoomChanged != nil && !textEnabled && !inkEnabled ? {
+                    selectedTextID = text.id
+                    onRequestTextAnnotation?(text.id)
+                } : nil)
             }
             InkOverlay(data: annotations.ink, enabled: inkEnabled, options: store.inkOptions,
                        begin: { store.checkpoint(destination) }, save: { data, bounds in store.saveInk(data, bounds: bounds, to: destination) })
@@ -130,17 +187,27 @@ import MarginCore
         selectedTextID = nil; store.flush()
     }
     private func load() async {
-        pdfPage = nil; pdfDocument = nil; image = nil; html = nil; error = nil
-        guard !isGenericFile else { return }
-        guard let url = store.attachmentURL(for: block) else { error = "附件不存在。"; return }
-        guard FileManager.default.fileExists(atPath: url.path) else { error = "附件尚未下载，请联网后同步。"; return }
+        error = nil
+        guard !isGenericFile else { pdfPage = nil; pdfDocument = nil; image = nil; html = nil; officeURL = nil; return }
+        guard let url = store.attachmentURL(for: block) else {
+            pdfPage = nil; pdfDocument = nil; image = nil; html = nil; officeURL = nil; error = "附件不存在。"; return
+        }
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            pdfPage = nil; pdfDocument = nil; image = nil; html = nil; officeURL = nil; error = "附件尚未下载，请联网后同步。"; return
+        }
         if block.kind == .pdf {
-            guard let document = PDFDocument(url: url), let pdfPage = document.page(at: page) else { error = "无法读取这一页 PDF。"; return }
-            let size = PDFPageDrawing.size(of: pdfPage)
-            guard size.width > 0, size.height > 0 else { error = "PDF 页面尺寸无效。"; return }
+            image = nil; html = nil; officeURL = nil
+            guard let document = PDFDocumentCache.document(at: url), let loadedPage = document.page(at: page) else {
+                pdfPage = nil; pdfDocument = nil; error = "无法读取这一页 PDF。"; return
+            }
+            let size = PDFPageDrawing.size(of: loadedPage)
+            guard size.width > 0, size.height > 0 else {
+                pdfPage = nil; pdfDocument = nil; error = "PDF 页面尺寸无效。"; return
+            }
             paperSize = size
-            pdfDocument = document; self.pdfPage = pdfPage
+            pdfDocument = document; pdfPage = loadedPage
         } else if AttachmentFormat(filename: block.assetName) == .image {
+            pdfPage = nil; pdfDocument = nil; html = nil; officeURL = nil
             let result = await Task.detached(priority: .userInitiated) { Result { try AttachmentImage.load(from: url) } }.value
             guard !Task.isCancelled else { return }
             switch result {
@@ -149,15 +216,23 @@ import MarginCore
                 // of camera resolution; the original image pixels remain untouched.
                 paperSize = CGSize(width: 740, height: 740 * value.size.height / value.size.width)
                 image = value
-            case .failure(let failure): error = failure.localizedDescription
+            case .failure(let failure): image = nil; error = failure.localizedDescription
             }
+        } else if isOfficeFile {
+            pdfPage = nil; pdfDocument = nil; image = nil; html = nil
+            guard FileManager.default.isReadableFile(atPath: url.path) else {
+                officeURL = nil; error = "无法读取该文档，请检查文件权限。"; return
+            }
+            paperSize = CGSize(width: 740, height: 680)
+            officeURL = url
         } else {
-            guard let format = AttachmentFormat(filename: block.assetName) else { error = "暂不支持此文件。"; return }
+            pdfPage = nil; pdfDocument = nil; image = nil; officeURL = nil
+            guard let format = AttachmentFormat(filename: block.assetName) else { html = nil; error = "暂不支持此文件。"; return }
             let result = await Task.detached { Result { try format.document(at: url) } }.value
             guard !Task.isCancelled else { return }
             switch result {
             case .success(let value): paperSize = CGSize(width: 740, height: 240); html = value
-            case .failure(let failure): error = failure.localizedDescription
+            case .failure(let failure): html = nil; error = failure.localizedDescription
             }
         }
     }
@@ -171,6 +246,7 @@ import MarginCore
     @Binding var selection: UUID?
     let paper: CGSize
     let scale: CGFloat
+    var requestEdit: (() -> Void)? = nil
     @GestureState private var movement = CGSize.zero
     @GestureState private var growth = CGSize.zero
     @ViewState private var source = false
@@ -198,32 +274,43 @@ import MarginCore
         }
     }
     private var card: some View {
-        ZStack(alignment: .topTrailing) {
+        Group {
             if active && source {
-                RichTextEditor(block: textBlock, formatting: store.formatting, focus: {
-                    selection = annotation.id; store.blockKeyboardFocus = false; store.blockSelection = destination.blockID
-                },
-                               checkpoint: { store.checkpoint(destination) }, changeStyle: { action in
-                    store.editPage(destination) { page in
-                        guard let i = page.texts.firstIndex(where: { $0.id == annotation.id }) else { return }
-                        switch action {
-                        case .grow(let step): page.texts[i].fontSize = min(96, max(10, (page.texts[i].fontSize ?? 16) + step))
-                        case .font(let name): page.texts[i].fontFamily = name
-                        default: break
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        CanvasInlineButton(title: "预览", label: "预览批注",
+                                           identifier: "annotation-edit-" + annotation.id.uuidString, ownerBlockID: destination.blockID) { source.toggle() }
+                            .frame(width: 52, height: 26)
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
+                    }.frame(height: 26)
+                    RichTextEditor(block: textBlock, formatting: store.formatting, focus: {
+                        selection = annotation.id; store.blockKeyboardFocus = false; store.blockSelection = destination.blockID
+                    },
+                                   checkpoint: { store.checkpoint(destination) }, changeStyle: { action in
+                        store.editPage(destination) { page in
+                            guard let i = page.texts.firstIndex(where: { $0.id == annotation.id }) else { return }
+                            switch action {
+                            case .grow(let step): page.texts[i].fontSize = min(96, max(10, (page.texts[i].fontSize ?? 16) + step))
+                            case .font(let name): page.texts[i].fontFamily = name
+                            default: break
+                            }
                         }
+                    }, requestFocus: true) { _, value in
+                        store.editPage(destination) { if let i = $0.texts.firstIndex(where: { $0.id == annotation.id }) { $0.texts[i].text = value } }
                     }
-                }, requestFocus: true) { _, value in
-                    store.editPage(destination) { if let i = $0.texts.firstIndex(where: { $0.id == annotation.id }) { $0.texts[i].text = value } }
                 }
             } else {
-                MarkdownWebView(html: Markdown.document(annotation.text, size: annotation.fontSize ?? 16, font: annotation.fontFamily, tint: "blue"))
-                    .allowsHitTesting(false)
-            }
-            if active {
-                CanvasInlineButton(title: source ? "预览" : "编辑", label: source ? "预览批注" : "编辑批注",
-                                   identifier: "annotation-edit-" + annotation.id.uuidString, ownerBlockID: destination.blockID) { source.toggle() }
-                    .frame(width: 52, height: 26)
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
+                ZStack(alignment: .topTrailing) {
+                    MarkdownWebView(html: Markdown.document(annotation.text, size: annotation.fontSize ?? 16, font: annotation.fontFamily, tint: "blue"))
+                        .allowsHitTesting(false)
+                    if active {
+                        CanvasInlineButton(title: "编辑", label: "编辑批注",
+                                           identifier: "annotation-edit-" + annotation.id.uuidString, ownerBlockID: destination.blockID) { source.toggle() }
+                            .frame(width: 52, height: 26)
+                            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 4))
+                    }
+                }
             }
         }.frame(width: width, height: height).contentShape(Rectangle())
             .background(Palette.tint("blue").opacity(0.96), in: RoundedRectangle(cornerRadius: 8))
@@ -234,6 +321,10 @@ import MarginCore
                     PageAnnotationPointer(borderOnly: active && source, excludesButtons: active,
                         select: { selection = annotation.id }, edit: { selection = annotation.id; source = true },
                         preview: { nativeMovement = $0 }, commit: { commitFrame(translation: $0) })
+                } else if let requestEdit {
+                    PageAnnotationPointer(borderOnly: false, excludesButtons: false,
+                        select: { requestEdit() }, edit: { requestEdit(); source = true },
+                        preview: { _ in }, commit: { _ in })
                 }
                 #else
                 if active { BlockBorder().fill(.clear, style: FillStyle(eoFill: true)).contentShape(BlockBorder(), eoFill: true).gesture(moveGesture) }

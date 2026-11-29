@@ -140,9 +140,43 @@ public enum Markdown {
             return plain.count >= 3 && plain.allSatisfy { $0 == "-" }
         }
     }
+    private static let blockMathEnvironments: Set<String> = [
+        "equation", "equation*", "align", "align*", "aligned", "gather", "gather*",
+        "gathered", "multline", "multline*", "eqnarray", "eqnarray*", "split",
+        "cases", "rcases", "dcases", "matrix", "pmatrix", "bmatrix", "Bmatrix",
+        "vmatrix", "Vmatrix", "smallmatrix", "array"
+    ]
+    private static func standaloneEnvironmentSpan(_ chars: [Character]) -> MathSpan? {
+        guard matches("\\begin{", in: chars, at: 0),
+              let closeBrace = chars[7...].firstIndex(of: "}") else { return nil }
+        let env = String(chars[7..<closeBrace])
+        guard blockMathEnvironments.contains(env) else { return nil }
+        let beginToken = Array("\\begin{\(env)}"), endToken = Array("\\end{\(env)}")
+        var i = closeBrace + 1, depth = 1
+        while i < chars.count {
+            if i + beginToken.count <= chars.count, chars[i..<(i + beginToken.count)].elementsEqual(beginToken) {
+                depth += 1; i += beginToken.count; continue
+            }
+            if i + endToken.count <= chars.count, chars[i..<(i + endToken.count)].elementsEqual(endToken) {
+                depth -= 1
+                if depth == 0 {
+                    let end = i + endToken.count
+                    let text = String(chars[0..<end])
+                    return MathSpan(source: text, original: text, end: end, display: true)
+                }
+                i += endToken.count; continue
+            }
+            i += 1
+        }
+        return nil
+    }
+    private static func isBlockMathStart(_ line: String) -> Bool {
+        guard line.hasPrefix("\\begin{"), let close = line.dropFirst(7).firstIndex(of: "}") else { return false }
+        return blockMathEnvironments.contains(String(line[line.index(line.startIndex, offsetBy: 7)..<close]))
+    }
     private static func isBoundary(_ line: String) -> Bool {
         let t = line.trimmingCharacters(in: .whitespaces)
-        return t.isEmpty || heading(t) != nil || listItem(t) != nil || t.hasPrefix(">") || fence(t) != nil || t.hasPrefix("$$") || t.hasPrefix("\\[") || ["---","***","___"].contains(t)
+        return t.isEmpty || heading(t) != nil || listItem(t) != nil || t.hasPrefix(">") || fence(t) != nil || t.hasPrefix("$$") || t.hasPrefix("\\[") || isBlockMathStart(t) || ["---","***","___"].contains(t)
     }
     private static func blocks(_ lines: [String], depth: Int) -> String {
         guard depth < 12 else { return "<p>\(Formula.escape(lines.joined(separator: "\n")))</p>" }
@@ -161,10 +195,10 @@ public enum Markdown {
                 if i < lines.count { i += 1 }
                 html += "<pre><code>\(Formula.escape(code.joined(separator: "\n")))</code></pre>"; continue
             }
-            if line.hasPrefix("$$") || line.hasPrefix("\\[") {
+            if line.hasPrefix("$$") || line.hasPrefix("\\[") || isBlockMathStart(line) {
                 let remaining = line + (i + 1 < lines.count ? "\n" + lines[(i + 1)...].joined(separator: "\n") : "")
                 let chars = Array(remaining)
-                if let span = mathSpan(chars, at: 0), span.display {
+                if let span = mathSpan(chars, at: 0) ?? standaloneEnvironmentSpan(chars), span.display {
                     html += math(span.source, display: true, original: span.original)
                     i += chars[..<span.end].filter { $0 == "\n" }.count + 1
                     let rest = String(chars[span.end...].prefix { $0 != "\n" })

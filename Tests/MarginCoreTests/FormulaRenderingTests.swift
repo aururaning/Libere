@@ -122,4 +122,32 @@ final class FormulaRenderingTests: XCTestCase {
             XCTAssertThrowsError(try Formula.render(source), source)
         }
     }
+
+    func testExtendedLatexSymbolsDotsEnvironmentsAndCommands() throws {
+        let expressions = [
+            #"a_1, a_2, \dots, a_n"#,
+            #"x_1 + \dotsb + x_n + \dotsc + \dotsi + \dotsm + \dotso + \hdots + \iddots"#,
+            #"\|x\|_2 + \lfloor x \rfloor + \lceil y \rceil + A \backslash B"#,
+            #"f'(x) + f^{\prime\prime}(x) + \not= 0 + x \not\in S + A \not\subset B"#,
+            #"\cfrac{1}{1+\cfrac{1}{x}} + \dbinom{n}{k} + \tbinom{n}{2}"#,
+            #"\check{x} + \acute{a} + \grave{e} + \breve{u} + \mathring{A} + \dddot{y}"#,
+            #"\overbrace{a+\dots+a}^{n} + \underbrace{b+\dots+b}_{m} + \overrightarrow{AB}"#,
+            #"X_n \xrightarrow[n\to\infty]{\text{a.s.}} X"#,
+            #"\stackrel{H_0}{=} + \boxed{E = mc^2} + \cancel{x} + \textcolor{blue}{y} + \phantom{0}"#,
+            #"a \equiv b \pmod{p} + x \bmod m + \softmax(z) + \sign(x) + \lcm(a,b)"#,
+            #"\therefore \because \aleph_0 \models \vdash \therefore \implies \impliedby"#,
+            #"\begin{array}{lcr} a & b & c \\[6pt] d & e & f \end{array}"#,
+            #"\begin{aligned} f(x) &= \begin{cases} 1 & x > 0 \\ 0 & x \le 0 \end{cases} \\[4pt] g(x) &= x % inline comment" + "\n" + #" \end{aligned}"#,
+            #"\begin{align*} x &= 1 \\ y &= 2 \end{align*}"#,
+            #"\begin{rcases} x=1 \\ y=2 \end{rcases} \quad \begin{dcases} \frac{1}{2} & x>0 \\ 0 & x\le 0 \end{dcases}"#
+        ]
+        for expression in expressions {
+            let rendered = try Formula.render(expression)
+            XCTAssertFalse(rendered.contains("math-error"), expression)
+            assertMathML(rendered)
+        }
+        XCTAssertTrue(try Formula.render(#"\|x\|"#).contains("<mo>‖</mo>"))
+        XCTAssertTrue(try Formula.render(#"\dots"#).contains("…"))
+        XCTAssertTrue(try Formula.render(#"\begin{array}{lcr}a&b&c\end{array}"#).contains(#"columnalign="left center right""#))
+    }
 }

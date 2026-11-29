@@ -54,6 +54,24 @@ import UniformTypeIdentifiers
     check(!descendants(host).contains { $0 is WKWebView || $0 is NSTextView }, "The reader fallback creates neither a browser document nor a source editor for unknown binary content")
     check(try Data(contentsOf: original) == bytes && !FileManager.default.fileExists(atPath: store.repository.assets.path),
           "The reader fallback preserves the original without creating an attachment copy")
+
+    // Office files (Word/PowerPoint/Excel) mount the native QuickLook preview host inside AttachmentSurface
+    // and route explicit external-open actions cleanly without editing original bytes.
+    for officeName in ["合同.docx", "旧版.doc", "演示.pptx", "旧版.ppt", "报表.xlsx", "旧版.xls"] {
+        let docURL = store.repository.root.appendingPathComponent(officeName); try bytes.write(to: docURL)
+        check(store.referenceFile(docURL), "Indexed Office fixture \(officeName)")
+        let officeBlock = store.block!
+        check(officeBlock.frame.width == 440 && officeBlock.frame.height == 500, "Office block gets spacious preview dimensions")
+        var externallyOpened: [URL] = []
+        check(store.openExternalFile(officeBlock, opener: { externallyOpened.append($0); return true }) && externallyOpened == [docURL],
+              "Double-click external open launches the local app for \(officeName)")
+        let officeHost = NSHostingView(rootView: AttachmentSurface(store: store, noteID: store.selection!, block: officeBlock, page: 0).frame(width: 440, height: 472))
+        window.contentView = officeHost
+        for _ in 0..<4 { officeHost.layoutSubtreeIfNeeded(); try await Task.sleep(nanoseconds: 15_000_000) }
+        check(descendants(officeHost).contains { $0 is OfficeQuickLookHost }, "Office attachment \(officeName) renders native QuickLook preview")
+        check(!descendants(officeHost).contains { $0 is WKWebView || $0 is NSTextView }, "Office preview neither feeds bytes to WKWebView nor opens a text editor")
+        check(try Data(contentsOf: docURL) == bytes, "Previewing \(officeName) leaves original file bytes untouched")
+    }
     print("PASS: \(checks) generic file eligibility, preview fallback and explicit-open assertions")
     return checks
 }

@@ -75,6 +75,13 @@ struct FileTypeBadge: View {
         if block.kind == .link { return "globe" }
         if block.kind == .pdf { return "doc.richtext" }
         if block.kind == .formula { return "function" }
+        if let office = OfficeFileFormat(filename: block.assetName) {
+            switch office {
+            case .word: return "doc.richtext"
+            case .powerpoint: return "rectangle.on.rectangle.angled"
+            case .excel: return "tablecells"
+            }
+        }
         switch AttachmentFormat(filename: block.assetName) {
         case .notebook: return "book.closed"
         case .source: return "chevron.left.forwardslash.chevron.right"
@@ -85,7 +92,14 @@ struct FileTypeBadge: View {
         }
     }
     private var color: Color {
-        block.kind == .link || AttachmentFormat(filename:block.assetName) == .notebook ? Palette.accent : Palette.ink
+        if let office = OfficeFileFormat(filename: block.assetName) {
+            switch office {
+            case .word: return Palette.accent
+            case .powerpoint: return Color(red: 0.80, green: 0.34, blue: 0.14)
+            case .excel: return Color(red: 0.13, green: 0.52, blue: 0.28)
+            }
+        }
+        return block.kind == .link || AttachmentFormat(filename:block.assetName) == .notebook ? Palette.accent : Palette.ink
     }
     var body: some View {
         Image(systemName: symbol).font(.system(size: 13, weight: .medium, design: .rounded))

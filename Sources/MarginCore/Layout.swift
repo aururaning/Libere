@@ -44,7 +44,10 @@ public enum CanvasLayout {
     }
     public static func point(_ anchor: AnnotationAnchor, blocks: [Block]) -> (x: Double, y: Double)? {
         guard let owner = blocks.first(where: { $0.id == anchor.ownerID }) else { return nil }
-        return (owner.frame.x + owner.frame.width * anchor.u, owner.frame.y + owner.frame.height * anchor.v)
+        return point(anchor, ownerFrame: owner.frame)
+    }
+    private static func point(_ anchor: AnnotationAnchor, ownerFrame owner: Rect) -> (x: Double, y: Double) {
+        (owner.x + owner.width * anchor.u, owner.y + owner.height * anchor.v)
     }
     public static func anchored(_ rect: Rect, at anchor: AnnotationAnchor, blocks: [Block]) -> Rect? {
         guard let p = point(anchor, blocks: blocks) else { return nil }
@@ -60,10 +63,14 @@ public enum CanvasLayout {
                 for link in children[owner] ?? [] { pending.append(note.blocks[link.index].id) }
             }
         }
+        let frames = Dictionary(note.blocks.map { ($0.id, $0.frame) }, uniquingKeysWith: { first, _ in first })
         let occupied = Set(note.blocks.filter { $0.id != id }.compactMap(\.anchorID))
         return note.anchors.compactMap { a -> (AnnotationAnchor, Double)? in
             guard a.id != anchorID, !excludedOwners.contains(a.ownerID), !occupied.contains(a.id),
-                  let target = anchored(rect, at: a, blocks: note.blocks), fits(target, paper: note.paper, canvasWidth: note.width) else { return nil }
+                  let owner = frames[a.ownerID] else { return nil }
+            let p = point(a, ownerFrame: owner)
+            let target = Rect(p.x - (a.edge == .trailing ? rect.width : 0), p.y, rect.width, rect.height)
+            guard fits(target, paper: note.paper, canvasWidth: note.width) else { return nil }
             let distance = hypot(rect.x - target.x, rect.y - target.y)
             return distance <= tolerance ? (a, distance) : nil
         }.min(by: { $0.1 < $1.1 })?.0

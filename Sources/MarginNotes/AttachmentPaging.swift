@@ -55,6 +55,7 @@ extension Block {
             .onAppear { draft = String(page + 1) }
             .onChange(of: page) { _, next in draft = String(next + 1); invalid = false }
             .onChange(of: count) { _, _ in draft = String(page + 1); invalid = false }
+            .onChange(of: focused) { _, isFocused in if !isFocused { draft = String(page + 1); invalid = false } }
     }
     private func submit() {
         guard let value = Int(draft.trimmingCharacters(in: .whitespaces)), (1...max(1, count)).contains(value), count > 0 else { invalid = true; return }

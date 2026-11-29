@@ -19,6 +19,10 @@ import WebKit
         let configuration = WKWebViewConfiguration(); configuration.websiteDataStore = .nonPersistent()
         let web = WKWebView(frame: CGRect(x:0,y:0,width:420,height:300), configuration: configuration)
         let load = RenderLoad(); web.navigationDelegate = load
+        let page = NSView(frame: CGRect(x: 0, y: 0, width: 5000, height: 5000)); page.addSubview(web)
+        let viewport = NSScrollView(frame: CGRect(x: 0, y: 0, width: 1100, height: 900))
+        viewport.documentView = page; viewport.minMagnification = 0.25; viewport.maxMagnification = 6
+        WebVectorScale.apply(to: web)
         web.loadHTMLString(Markdown.document("中文文字、English 与 ==荧光标记==。\n\n放大后仍保持原来的换行位置，行内公式 $e^{i\\pi}+1=0$。", size:22), baseURL:nil)
         for _ in 0..<200 where !load.finished { try await Task.sleep(nanoseconds:50_000_000) }
         guard load.finished else { throw NSError(domain:"WebRenderChecks", code:1, userInfo:[NSLocalizedDescriptionKey:"WebKit did not finish loading the renderer fixture"] ) }
@@ -31,15 +35,16 @@ import WebKit
         """
         let baseline = try await web.evaluateJavaScript(probe) as! [String:Any]
         var results: [[String:Any]] = [["scale":1,"metrics":baseline]]
-        for scale: CGFloat in [2,3,6,1] {
-            web.setFrameSize(CGSize(width:420*scale,height:300*scale))
-            WebVectorScale.apply(scale, to:web)
+        for scale: CGFloat in [0.61,1.13,1.61,2.17,3,6,1] {
+            viewport.magnification = scale
+            WebVectorScale.apply(to: web)
             try await Task.sleep(nanoseconds:100_000_000)
             let value = try await web.evaluateJavaScript(probe) as! [String:Any]
             results.append(["scale":scale,"metrics":value])
             precondition(value["text"] as? String == baseline["text"] as? String)
             precondition(value["marks"] as? Int == 1)
-            precondition(web.pageZoom == scale)
+            precondition(web.pageZoom == 1 && web.magnification == 1)
+            precondition(abs(web.convert(web.bounds, to: viewport).width - 420 * scale) < 0.1)
             for key in ["width", "height", "font", "mathWidth", "bodyHeight"] {
                 let original = (baseline[key] as! NSNumber).doubleValue
                 let current = (value[key] as! NSNumber).doubleValue
@@ -48,6 +53,6 @@ import WebKit
         }
         let data = try JSONSerialization.data(withJSONObject:results,options:[.prettyPrinted,.sortedKeys])
         print(String(data:data,encoding:.utf8)!)
-        print("PASS: WebKit renders text, Markdown highlights and MathML at 1x/2x/3x/6x without changing logical layout")
+        print("PASS: WebKit renders text, Markdown highlights and MathML at fractional and integer canvas zoom without changing logical layout")
     }
 }

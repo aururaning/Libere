@@ -57,9 +57,11 @@ enum Palette {
                 paperBackground
                 if store.grid { DotGrid().allowsHitTesting(false) }
                 if multi.showConnections { BranchConnections(note: note, frames: multi.previewFrames).allowsHitTesting(false) }
+                let visibleCount = max(1, blocks.count)
                 ForEach(blocks) { block in
+                    let stackOrder = Double(blocks.firstIndex(where: { $0.id == block.id }) ?? 0) / Double(visibleCount)
                     BlockCard(store: store, block: block).allowsHitTesting(store.tool != .anchor && (store.tool != .ink || block.kind.hasAttachment))
-                        .zIndex(store.blockSelection == block.id ? 1 : 0)
+                        .zIndex(store.blockSelection == block.id ? 1.0 : stackOrder)
                 }
                 if let marquee = multi.marquee {
                     Rectangle().fill(Palette.accent.opacity(0.10)).overlay(Rectangle().stroke(Palette.accent, style: StrokeStyle(lineWidth: 1 / store.zoom, dash: [5 / store.zoom])))
@@ -78,7 +80,9 @@ enum Palette {
                            store.tool == .anchor || store.blockSelection == anchor.ownerID || store.block?.anchorID == anchor.id {
                             marker(anchor)
                                 .frame(width: 44 / store.zoom, height: 44 / store.zoom)
-                                .offset(x: p.x - 22 / store.zoom, y: p.y - 22 / store.zoom).zIndex(4)
+                                .offset(x: p.x - 22 / store.zoom, y: p.y - 22 / store.zoom)
+                                .allowsHitTesting(store.editingBlockID != anchor.ownerID)
+                                .zIndex(4)
                         }
                     }
                 }
@@ -254,6 +258,9 @@ struct AnchorHitShape: Shape {
                 Button(block.locked ? "解锁位置和大小" : "锁定位置和大小") { store.checkpoint(); store.editBlock(block.id) { $0.locked.toggle() } }
                 Button("添加文字批注") { store.addAnnotation(to: block.id) }
                 Button("自定批注点位置") { store.selectBlock(block.id); store.tool = .anchor }
+                if OfficeFileFormat(filename: block.assetName) != nil {
+                    Button("用本机应用打开（编辑）") { store.openExternalFile(block) }
+                }
                 if block.kind.hasAttachment {
                     Button("独立窗口阅读") { openAttachment() }
                     #if os(macOS)
@@ -277,11 +284,11 @@ struct AnchorHitShape: Shape {
         contents.frame(maxWidth: .infinity, maxHeight: .infinity)
                     .overlay {
                         if store.tool == .select && !editing && block.kind != .link && block.kind != .pdf
-                            && !(block.kind == .file && AttachmentFormat(filename: block.assetName) == nil)
+                            && !(block.kind == .file && AttachmentFormat(filename: block.assetName) == nil && OfficeFileFormat(filename: block.assetName) == nil)
                             && store.interactingBlockID != block.id {
                             selectionSurface
-                                .padding(.top, block.kind == .text ? 30 : block.kind == .file && AttachmentFormat(filename: block.assetName) != .image ? 28 : 0)
-                                .padding(.bottom, block.kind == .pdf ? CanvasItemGeometry.pdfFooterHeight : 0)
+                                .padding(.top, block.kind == .text ? 30 : block.kind == .file && AttachmentFormat(filename: block.assetName) != .image && OfficeFileFormat(filename: block.assetName) == nil ? 28 : 0)
+                                .padding(.bottom, (block.kind == .pdf || OfficeFileFormat(filename: block.assetName) != nil) ? CanvasItemGeometry.pdfFooterHeight : 0)
                         }
                     }
                     .background {
@@ -392,21 +399,37 @@ struct AnchorHitShape: Shape {
                     if let pdfPageCount {
                         if pdfPageCount > 0 {
                             AttachmentSurface(store: store, noteID: note.id, block: block, page: previewPage, inkEnabled: store.tool == .ink, resolutionScale: store.zoom)
-                                .id("\(block.id)-\(previewPage)")
                         } else {
                             ContentUnavailableView("无法读取 PDF", systemImage: "doc.questionmark", description: Text("请检查文件是否可用、已解密且包含页面。"))
                         }
                     } else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
-                    HStack {
-                        Button { turnPDF(-1) } label: { Image(systemName: "chevron.left").frame(width: 28, height: CanvasItemGeometry.pdfFooterHeight).contentShape(Rectangle()) }
-                            .disabled(!paging.hasPrevious || block.locked).accessibilityLabel("上一页")
+                    let pagingWidth = min(52.0, max(28.0, frame.width * 0.25))
+                    HStack(spacing: 4) {
+                        CanvasInlineButton(symbol: "chevron.left", label: "上一页",
+                            identifier: "block-pdf-previous-" + block.id.uuidString, ownerBlockID: block.id,
+                            enabled: paging.hasPrevious && !block.locked) { turnPDF(-1) }
+                            .frame(width: pagingWidth, height: CanvasItemGeometry.pdfFooterHeight)
+                            .background(paging.hasPrevious && !block.locked ? Palette.desk.opacity(0.75) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
                         Spacer(minLength: 0)
-                        Text(block.locked && previewPage != paging.page ? "锁定页已不在文件中" : paging.label).font(.caption2).lineLimit(1).minimumScaleFactor(0.7)
+                        if !block.locked && paging.pageCount > 0 && frame.width >= 156 {
+                            HStack(spacing: 3) {
+                                Text("第").font(.caption2).foregroundStyle(.secondary)
+                                CanvasInlinePageField(page: paging.page, pageCount: paging.pageCount, ownerBlockID: block.id) { target in
+                                    jumpPDF(to: target)
+                                }.frame(width: min(44, max(30, Double(String(paging.pageCount).count * 8 + 16))), height: 20)
+                                Text("/ \(paging.pageCount) 页").font(.caption2.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
+                            }
+                        } else {
+                            Text(block.locked && previewPage != paging.page ? "锁定页已不在文件中" : paging.label).font(.caption2).lineLimit(1).minimumScaleFactor(0.7)
+                        }
                         Spacer(minLength: 0)
-                        Button { turnPDF(1) } label: { Image(systemName: "chevron.right").frame(width: 28, height: CanvasItemGeometry.pdfFooterHeight).contentShape(Rectangle()) }
-                            .disabled(!paging.hasNext || block.locked).accessibilityLabel("下一页")
+                        CanvasInlineButton(symbol: "chevron.right", label: "下一页",
+                            identifier: "block-pdf-next-" + block.id.uuidString, ownerBlockID: block.id,
+                            enabled: paging.hasNext && !block.locked) { turnPDF(1) }
+                            .frame(width: pagingWidth, height: CanvasItemGeometry.pdfFooterHeight)
+                            .background(paging.hasNext && !block.locked ? Palette.desk.opacity(0.75) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
                     }.buttonStyle(.plain).padding(.horizontal, 4).frame(height: CanvasItemGeometry.pdfFooterHeight).background(.white)
-                        .help(block.locked ? "预览页已锁定；可打开全屏阅读浏览其他页。" : "翻页只切换页内批注，页外批注保持不动。")
+                        .help(block.locked ? "预览页已锁定；可打开全屏阅读浏览其他页。" : "支持点击翻页或输入页码直接跳转；翻页只切换页内批注，页外批注保持不动。")
                 }
                 .task(id: block.attachmentContentIdentity) { pdfPageCount = store.pdfPageCount(for: block) }
             }
@@ -418,6 +441,10 @@ struct AnchorHitShape: Shape {
     private func turnPDF(_ delta: Int) {
         guard let noteID = store.selection else { return }
         store.turnPDFPage(noteID: noteID, blockID: block.id, by: delta)
+    }
+    private func jumpPDF(to target: Int) {
+        guard let noteID = store.selection else { return }
+        store.setPDFPage(noteID: noteID, blockID: block.id, to: target)
     }
 }
 @MainActor struct FormulaEditor: View {

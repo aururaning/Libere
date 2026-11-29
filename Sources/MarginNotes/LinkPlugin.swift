@@ -179,23 +179,21 @@ extension AppStore {
 @MainActor struct WebPageView: View {
     let url: URL; let html: Data?; let baseURL: URL; let encoding: String; let state: LinkBrowser
     var body: some View {
-        VectorWebSurface { WebPageNativeView(url: url, html: html, baseURL: baseURL, encoding: encoding, state: state, pageScale: $0) }
+        VectorWebSurface { WebPageNativeView(url: url, html: html, baseURL: baseURL, encoding: encoding, state: state) }
     }
 }
 #if os(macOS)
 @MainActor struct WebPageNativeView: NSViewRepresentable {
     let url: URL; let html: Data?; let baseURL: URL; let encoding: String; let state: LinkBrowser
-    var pageScale: CGFloat = 1
     func makeCoordinator() -> WebPageNavigation { WebPageNavigation(state) }
     func makeNSView(context: Context) -> WKWebView { context.coordinator.makeView(live: html == nil) }
-    func updateNSView(_ view: WKWebView, context: Context) { WebVectorScale.apply(pageScale, to: view); context.coordinator.load(self, in: view) }
+    func updateNSView(_ view: WKWebView, context: Context) { WebVectorScale.apply(to: view); context.coordinator.load(self, in: view) }
 }
 #else
 @MainActor struct WebPageNativeView: UIViewRepresentable {
     let url: URL; let html: Data?; let baseURL: URL; let encoding: String; let state: LinkBrowser
-    var pageScale: CGFloat = 1
     func makeCoordinator() -> WebPageNavigation { WebPageNavigation(state) }
     func makeUIView(context: Context) -> WKWebView { context.coordinator.makeView(live: html == nil) }
-    func updateUIView(_ view: WKWebView, context: Context) { WebVectorScale.apply(pageScale, to: view); context.coordinator.load(self, in: view) }
+    func updateUIView(_ view: WKWebView, context: Context) { WebVectorScale.apply(to: view); context.coordinator.load(self, in: view) }
 }
 #endif

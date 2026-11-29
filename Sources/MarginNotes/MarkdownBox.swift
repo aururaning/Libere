@@ -173,12 +173,11 @@ import MarginCore
     var layoutWidth: Double? = nil
     var measuredHeight: ((Double, Double) -> Void)? = nil
     var openPage: ((UUID) -> Void)? = nil
-    var body: some View { VectorWebSurface { MarkdownNativeWebView(html: html, pageScale: $0, layoutWidth: layoutWidth, measuredHeight: measuredHeight, openPage: openPage) } }
+    var body: some View { VectorWebSurface { MarkdownNativeWebView(html: html, layoutWidth: layoutWidth, measuredHeight: measuredHeight, openPage: openPage) } }
 }
 #if os(macOS)
 @MainActor struct MarkdownNativeWebView: NSViewRepresentable {
     let html: String
-    var pageScale: CGFloat = 1
     var layoutWidth: Double? = nil
     var measuredHeight: ((Double, Double) -> Void)? = nil
     var openPage: ((UUID) -> Void)? = nil
@@ -188,14 +187,13 @@ import MarginCore
     }
     func updateNSView(_ view: WKWebView, context: Context) {
         context.coordinator.openPage = openPage
-        WebVectorScale.apply(pageScale, to: view)
+        WebVectorScale.apply(to: view)
         context.coordinator.update(view, html: html, width: layoutWidth, report: measuredHeight)
     }
 }
 #else
 @MainActor struct MarkdownNativeWebView: UIViewRepresentable {
     let html: String
-    var pageScale: CGFloat = 1
     var layoutWidth: Double? = nil
     var measuredHeight: ((Double, Double) -> Void)? = nil
     var openPage: ((UUID) -> Void)? = nil
@@ -205,7 +203,7 @@ import MarginCore
     }
     func updateUIView(_ view: WKWebView, context: Context) {
         context.coordinator.openPage = openPage
-        WebVectorScale.apply(pageScale, to: view)
+        WebVectorScale.apply(to: view)
         context.coordinator.update(view, html: html, width: layoutWidth, report: measuredHeight)
     }
 }

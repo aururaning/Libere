@@ -22,6 +22,8 @@ private final class HTMLFixtureProtocol: URLProtocol {
         setbuf(stdout, nil)
         precondition(Bundle.main.bundleIdentifier == "app.marginnotes.nativechecks", "Run through Scripts/check-native.sh so PencilKit has a bundle identifier")
         if CommandLine.arguments.contains("--sidebar-only") { _ = try runSidebarNativeChecks(); return }
+        if CommandLine.arguments.contains("--pdf-input-only") { _ = try await runPDFInputNativeChecks(); return }
+        if CommandLine.arguments.contains("--canvas-zoom-only") { _ = try await runCanvasZoomNativeChecks(); return }
         if CommandLine.arguments.contains("--update32-only") {
             _ = try runPenInputNativeChecks()
             _ = try await runICloudDownloadNativeChecks()
@@ -537,6 +539,8 @@ private final class HTMLFixtureProtocol: URLProtocol {
         checks += try await runSidebarNestingNativeChecks()
         checks += try await runSidebarClipboardNativeChecks()
         checks += try await runPDFPreviewNativeChecks()
+        checks += try await runPDFInputNativeChecks()
+        checks += try await runCanvasZoomNativeChecks()
         checks += try await runGenericFileNativeChecks()
         checks += try await runPageManagementNativeChecks()
         checks += try await runReaderNotebookNativeChecks()

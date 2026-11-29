@@ -101,15 +101,32 @@ import MarginCore
             if canEdit {
                 HStack {
                     Spacer()
-                    Button(editing ? "预览" : "编辑") {
+                    CanvasInlineButton(title: editing ? "预览" : "编辑", label: editing ? "预览文件" : "编辑文件",
+                                       identifier: "block-file-edit-" + block.id.uuidString, ownerBlockID: block.id) {
                         if editing { store.selectBlock(block.id) }
                         else { prepare(); store.beginBlockEditing(block.id) }
-                    }.buttonStyle(.plain).font(.caption).padding(.horizontal, 10).padding(.vertical, 5)
+                    }.frame(width: 56, height: 24)
+                        .background(Palette.desk.opacity(0.8), in: RoundedRectangle(cornerRadius: 6))
+                        .padding(.horizontal, 6).padding(.vertical, 2)
                 }
             }
             if editing && store.tool != .ink && canEdit {
                 if let notebook { NotebookEditor(session: notebook, filename: block.assetName, compact: true, focus: focus) }
                 else if let text { TextFileEditor(session: text, filename: block.assetName, formatting: AttachmentFormat(filename: block.assetName) == .markdown ? store.formatting : nil, focus: focus) }
+            } else if let office = OfficeFileFormat(filename: block.assetName) {
+                VStack(spacing: 0) {
+                    AttachmentSurface(store: store, noteID: noteID, block: block, page: 0, inkEnabled: store.tool == .ink, resolutionScale: store.zoom)
+                    HStack(spacing: 6) {
+                        Text(office.title).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        Text("· 双击用本机应用打开").font(.caption2).foregroundStyle(.tertiary).lineLimit(1).minimumScaleFactor(0.75)
+                        Spacer(minLength: 0)
+                        CanvasInlineButton(title: "打开编辑", label: "用本机应用打开",
+                                           identifier: "block-office-open-" + block.id.uuidString, ownerBlockID: block.id) {
+                            store.openExternalFile(block)
+                        }.frame(width: 64, height: CanvasItemGeometry.pdfFooterHeight)
+                            .background(Palette.desk.opacity(0.8), in: RoundedRectangle(cornerRadius: 6))
+                    }.padding(.horizontal, 8).frame(height: CanvasItemGeometry.pdfFooterHeight).background(.white)
+                }
             } else {
                 AttachmentSurface(store: store, noteID: noteID, block: block, page: 0, inkEnabled: store.tool == .ink, resolutionScale: store.zoom)
             }

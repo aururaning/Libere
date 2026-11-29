@@ -41,19 +41,36 @@ import MarginCore
         case .formula: selectBlock(id); formulaEditor = block
         case .pdf: selectBlock(id); openAttachment(block)
         case .file where AttachmentFormat(filename: block.assetName) == .image: selectBlock(id); openAttachment(block)
-        case .file where AttachmentFormat(filename: block.assetName) == nil: selectBlock(id); openAttachment(block)
+        case .file where AttachmentFormat(filename: block.assetName) == nil: selectBlock(id); openExternalFile(block)
         default: beginBlockEditing(id)
+        }
+    }
+
+    @discardableResult func openExternalFile(_ block: Block, opener: ((URL) -> Bool)? = nil) -> Bool {
+        guard let current = note?.blocks.first(where: { $0.id == block.id }) ?? (block.relativeFilePath != nil ? block : nil),
+              let url = attachmentURL(for: current) else { return false }
+        finishBlockEditing()
+        do {
+            try iCloudFiles.requireLocal(url)
+            #if os(macOS)
+            return opener?(url) ?? NSWorkspace.shared.open(url)
+            #else
+            return opener?(url) ?? false
+            #endif
+        } catch {
+            message = error.localizedDescription
+            return false
         }
     }
 
     func openAttachment(_ block: Block, page: Int? = nil, fullScreen: Bool = false) {
         guard let note, let current = note.blocks.first(where: { $0.id == block.id }),
-              let url = attachmentURL(for: current) else { return }
+              attachmentURL(for: current) != nil else { return }
         finishBlockEditing()
         #if os(macOS)
-        if current.kind == .file, AttachmentFormat(filename: current.assetName) == nil {
-            do { try iCloudFiles.requireLocal(url); NSWorkspace.shared.open(url) }
-            catch { message = error.localizedDescription }
+        if current.kind == .file, AttachmentFormat(filename: current.assetName) == nil,
+           OfficeFileFormat(filename: current.assetName) == nil {
+            _ = openExternalFile(current)
             return
         }
         PDFWindow.shared.open(store: self, noteID: note.id, block: current, page: page, fullScreen: fullScreen)

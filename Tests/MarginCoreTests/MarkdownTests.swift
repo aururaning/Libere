@@ -101,4 +101,23 @@ final class MarkdownTests: XCTestCase {
         XCTAssertFalse(old.usesMarkdown)
         XCTAssertEqual(old.text, block.text)
     }
+
+    func testStandaloneLatexEnvironmentsAndDotsRenderInMarkdown() {
+        let md = """
+        前置段落：$\\dots$ 与 $\\boxed{x}$。
+
+        \\begin{align}
+        a &= 1 + 2 + \\dots + n \\\\
+        b &= \\begin{cases} x & x > 0 \\\\ 0 & x \\le 0 \\end{cases}
+        \\end{align}
+
+        后续段落。
+        """
+        let html = Markdown.body(md)
+        XCTAssertFalse(html.contains("math-error"))
+        XCTAssertTrue(html.contains("display=\"block\""))
+        XCTAssertTrue(html.contains("…"))
+        XCTAssertTrue(html.contains("<p>前置段落："))
+        XCTAssertTrue(html.contains("<p>后续段落。</p>"))
+    }
 }

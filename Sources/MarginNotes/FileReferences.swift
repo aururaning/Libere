@@ -113,8 +113,9 @@ extension AppStore {
             }
             kind = .file
         } else { kind = .file }
-        let generic = kind == .file && AttachmentFormat(filename: url.lastPathComponent) == nil
-        var block = Block(kind, frame: Rect(28, 28, 380, generic ? 260 : 500))
+        let office = kind == .file ? OfficeFileFormat(filename: url.lastPathComponent) : nil
+        let generic = kind == .file && AttachmentFormat(filename: url.lastPathComponent) == nil && office == nil
+        var block = Block(kind, frame: Rect(28, 28, office != nil ? 440 : 380, generic ? 260 : 500))
         block.assetName = url.lastPathComponent; block.relativeFilePath = path
         block.fileID = UUID()
         for note in workspace.notes {

@@ -2,6 +2,7 @@
 import AppKit
 import SwiftUI
 import PencilKit
+import QuartzCore
 #if SWIFT_PACKAGE
 import MarginCore
 #endif
@@ -80,7 +81,11 @@ import MarginCore
         windowPoint = event.locationInWindow
         let point = view.convert(windowPoint, from: nil)
         let time = max(0, event.timestamp - startTime)
-        if let last = points.last, last.timeOffset == time && last.location == point { return }
+        if let last = points.last {
+            if last.timeOffset == time && last.location == point { return }
+            if state == .changed && hypot(point.x - last.location.x, point.y - last.location.y) < 0.25
+                && abs(CGFloat(event.pressure) - last.force) < 0.03 { return }
+        }
         if event.pressure > 0 { pressure += (CGFloat(event.pressure) - pressure) * 0.4 }
         let width = activeOptions.pointWidth(pressure: max(0.08, min(1, pressure)))
         points.append(PKStrokePoint(location: point, timeOffset: time, size: CGSize(width: width, height: width),
@@ -88,12 +93,19 @@ import MarginCore
     }
 }
 
-/// CPU vector rendering avoids PKDrawing.image's unavailable image representation on this Mac.
-/// The same PencilKit B-spline is used during input and after reload; committed geometry is cached.
+/// Keep the PencilKit B-spline geometry unchanged. Retained shape layers use the
+/// same path as the software/printing renderer without replaying it into a view
+/// backing store on every scroll or magnification frame.
 @MainActor struct MacInkStroke {
     let stroke: PKStroke
     let shape: CGPath
     let samples: [PKStrokePoint]
+    var fillColor: CGColor {
+        let color = stroke.ink.color.usingColorSpace(.deviceRGB) ?? stroke.ink.color
+        let opacity = samples.isEmpty ? 0 : samples.map(\.opacity).reduce(0, +) / CGFloat(samples.count)
+        let alpha = stroke.ink.inkType == .marker ? min(opacity, 0.32) : opacity
+        return color.withAlphaComponent(color.alphaComponent * alpha).cgColor
+    }
     init(_ stroke: PKStroke) {
         self.stroke = stroke
         samples = stroke.path.count < 2 ? Array(stroke.path) : Array(stroke.path.interpolatedPoints(by: .distance(0.9)))
@@ -123,12 +135,25 @@ import MarginCore
         context.saveGState()
         context.concatenate(stroke.transform)
         stroke.mask?.addClip()
-        let color = stroke.ink.color.usingColorSpace(.deviceRGB) ?? stroke.ink.color
-        let opacity = samples.map(\.opacity).reduce(0, +) / CGFloat(samples.count)
-        let alpha = stroke.ink.inkType == .marker ? min(opacity, 0.32) : opacity
-        context.setFillColor(color.withAlphaComponent(color.alphaComponent * alpha).cgColor)
+        context.setFillColor(fillColor)
         context.addPath(shape); context.fillPath()
         context.restoreGState()
+    }
+    func configure(_ layer: CAShapeLayer) {
+        var transform = stroke.transform
+        let path = shape.copy(using: &transform) ?? shape
+        let bounds = path.boundingBoxOfPath.insetBy(dx: -2, dy: -2)
+        layer.bounds = bounds; layer.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        layer.path = path; layer.fillColor = fillColor
+        layer.contentsScale = 2
+        if let mask = stroke.mask {
+            let clip = (layer.mask as? CAShapeLayer) ?? CAShapeLayer()
+            clip.bounds = bounds; clip.position = CGPoint(x: bounds.midX, y: bounds.midY)
+            clip.path = mask.cgPath.copy(using: &transform)
+            clip.fillRule = mask.windingRule == .evenOdd ? .evenOdd : .nonZero
+            clip.fillColor = CGColor(gray: 0, alpha: 1)
+            layer.mask = clip
+        } else { layer.mask = nil }
     }
     func hits(_ a: CGPoint, _ b: CGPoint, radius: CGFloat) -> Bool {
         let dx = b.x - a.x, dy = b.y - a.y, length2 = dx * dx + dy * dy
@@ -146,6 +171,8 @@ import MarginCore
     private var drawing = PKDrawing()
     private var lastData: Data?
     private var committed: [MacInkStroke] = []
+    private var committedLayers: [CAShapeLayer] = []
+    private var previewLayer: CAShapeLayer?
     private var preview: MacInkStroke?
     private var options = InkOptions()
     private var activeOptions = InkOptions()
@@ -153,6 +180,10 @@ import MarginCore
     private var erased = Set<Int>()
     private var excludedRects: [CGRect] = []
     private var strokeExclusions: [CGRect] = []
+    private var strokeMask: NSBezierPath?
+    private var livePath: CGMutablePath?
+    private var liveRenderedCount = 0
+    private var activePenGesture: TabletInkGesture?
     var committedStrokeCount: Int { drawing.strokes.count }
     private lazy var pen: TabletInkGesture = {
         let gesture = TabletInkGesture(target: self, action: #selector(handlePen(_:)))
@@ -163,8 +194,40 @@ import MarginCore
         return gesture
     }()
     override var isFlipped: Bool { true }
-    override init(frame frameRect: NSRect) { super.init(frame: frameRect); addGestureRecognizer(pen) }
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true; layerContentsRedrawPolicy = .never
+        layer?.masksToBounds = true
+        addGestureRecognizer(pen)
+    }
     required init?(coder: NSCoder) { fatalError("Use init(frame:)") }
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() { }
+    private func updateLayers(_ change: () -> Void) {
+        CATransaction.begin(); CATransaction.setDisableActions(true)
+        change()
+        CATransaction.commit()
+    }
+    private func replaceCommittedLayers() {
+        updateLayers {
+            committedLayers.forEach { $0.removeFromSuperlayer() }
+            previewLayer?.removeFromSuperlayer(); previewLayer = nil
+            committedLayers = committed.map { stroke in
+                let item = CAShapeLayer(); stroke.configure(item); layer?.addSublayer(item); return item
+            }
+        }
+    }
+    private func updatePreviewLayer() {
+        updateLayers {
+            guard let preview else { previewLayer?.removeFromSuperlayer(); previewLayer = nil; return }
+            let item = previewLayer ?? CAShapeLayer()
+            preview.configure(item)
+            if previewLayer == nil { layer?.addSublayer(item); previewLayer = item }
+        }
+    }
+    private func updateErasedLayers() {
+        updateLayers { for (index, item) in committedLayers.enumerated() { item.isHidden = erased.contains(index) } }
+    }
     override func hitTest(_ point: NSPoint) -> NSView? {
         let local = convert(point, from: superview)
         if !pen.isEnabled || excludedRects.contains(where: { $0.contains(local) }) { return nil }
@@ -182,7 +245,7 @@ import MarginCore
             lastData = data; drawing = data.flatMap { try? PKDrawing(data: $0) } ?? PKDrawing()
             committed = drawing.strokes.map(MacInkStroke.init)
             preview = nil; erased = []; strokeSave = nil
-            needsDisplay = true
+            replaceCommittedLayers()
         }
     }
     func gestureRecognizer(_ gestureRecognizer: NSGestureRecognizer, shouldAttemptToRecognizeWith event: NSEvent) -> Bool {
@@ -198,7 +261,19 @@ import MarginCore
         #endif
         switch gesture.state {
         case .began, .changed, .ended:
-            if strokeSave == nil { begin(); strokeSave = save; activeOptions = options; strokeExclusions = excludedRects }
+            if strokeSave == nil {
+                begin(); strokeSave = save; activeOptions = options; strokeExclusions = excludedRects
+                activePenGesture = gesture
+                if activeOptions.style != .eraser {
+                    let areas = InkClip.areas(in: bounds, excluding: strokeExclusions)
+                    let mask = NSBezierPath()
+                    for rect in areas { mask.appendRect(rect) }
+                    strokeMask = mask
+                    livePath = CGMutablePath()
+                    liveRenderedCount = 0
+                    setupLivePreviewLayer(areas: areas)
+                }
+            }
             if activeOptions.style == .eraser {
                 let points = gesture.points
                 if let last = points.last {
@@ -207,35 +282,104 @@ import MarginCore
                         if stroke.hits(prior, last.location, radius: CGFloat(activeOptions.width) + 4) { erased.insert(index) }
                     }
                 }
+            } else if gesture.state == .ended {
+                commitLivePreview(for: gesture)
             } else {
-                let oldBounds = preview?.stroke.renderBounds ?? .null
-                let mask = NSBezierPath()
-                for rect in InkClip.areas(in: bounds, excluding: strokeExclusions) { mask.appendRect(rect) }
-                let stroke = PKStroke(ink: PKInk(activeOptions.style.type, color: activeOptions.color.native),
-                                      path: PKStrokePath(controlPoints: gesture.points, creationDate: gesture.creationDate), mask: mask)
-                preview = MacInkStroke(stroke)
-                setNeedsDisplay(oldBounds.union(stroke.renderBounds).insetBy(dx: -3, dy: -3))
+                appendLivePoints(gesture.points)
             }
-            if activeOptions.style == .eraser { needsDisplay = true }
+            if activeOptions.style == .eraser { updateErasedLayers() }
             if gesture.state == .ended { finishStroke() }
-        case .cancelled, .failed: preview = nil; strokeSave = nil; erased = []; needsDisplay = true
+        case .cancelled, .failed:
+            resetLivePreview()
+            preview = nil; strokeSave = nil; erased = []; updatePreviewLayer(); updateErasedLayers()
         default: break
         }
     }
+    private func setupLivePreviewLayer(areas: [CGRect]) {
+        updateLayers {
+            let item = previewLayer ?? CAShapeLayer()
+            item.transform = CATransform3DIdentity
+            item.fillColor = activeOptions.color.native.withAlphaComponent(activeOptions.style == .marker ? 0.34 : activeOptions.opacity).cgColor
+            item.strokeColor = nil
+            item.fillRule = .nonZero
+            if !strokeExclusions.isEmpty {
+                let clipPath = CGMutablePath()
+                for rect in areas { clipPath.addRect(rect) }
+                let maskLayer = CAShapeLayer()
+                maskLayer.path = clipPath
+                item.mask = maskLayer
+            } else {
+                item.mask = nil
+            }
+            if previewLayer == nil { layer?.addSublayer(item); previewLayer = item }
+        }
+    }
+    private func appendLivePoints(_ points: [PKStrokePoint]) {
+        guard let path = livePath, liveRenderedCount < points.count else { return }
+        if liveRenderedCount == 0, let first = points.first {
+            let r = max(0.3, first.size.width / 2)
+            path.addEllipse(in: CGRect(x: first.location.x - r, y: first.location.y - r, width: r * 2, height: r * 2))
+            liveRenderedCount = 1
+        }
+        while liveRenderedCount < points.count {
+            let a = points[liveRenderedCount - 1]
+            let b = points[liveRenderedCount]
+            let dx = b.location.x - a.location.x, dy = b.location.y - a.location.y, d = hypot(dx, dy)
+            let r1 = max(0.3, a.size.width / 2), r2 = max(0.3, b.size.width / 2)
+            if d > 0.01 {
+                let nx = -dy / d, ny = dx / d
+                path.move(to: CGPoint(x: a.location.x + nx * r1, y: a.location.y + ny * r1))
+                path.addLine(to: CGPoint(x: b.location.x + nx * r2, y: b.location.y + ny * r2))
+                path.addLine(to: CGPoint(x: b.location.x - nx * r2, y: b.location.y - ny * r2))
+                path.addLine(to: CGPoint(x: a.location.x - nx * r1, y: a.location.y - ny * r1))
+                path.closeSubpath()
+            }
+            path.addEllipse(in: CGRect(x: b.location.x - r2, y: b.location.y - r2, width: r2 * 2, height: r2 * 2))
+            liveRenderedCount += 1
+        }
+        updateLayers { previewLayer?.path = path }
+    }
+    private func commitLivePreview(for gesture: TabletInkGesture) {
+        guard !gesture.points.isEmpty else { resetLivePreview(); return }
+        let mask: NSBezierPath
+        if let cached = strokeMask { mask = cached }
+        else {
+            mask = NSBezierPath()
+            for rect in InkClip.areas(in: bounds, excluding: strokeExclusions) { mask.appendRect(rect) }
+        }
+        let stroke = PKStroke(ink: PKInk(activeOptions.style.type, color: activeOptions.color.native),
+                              path: PKStrokePath(controlPoints: gesture.points, creationDate: gesture.creationDate), mask: mask)
+        preview = MacInkStroke(stroke)
+        resetLivePreview()
+        updatePreviewLayer()
+    }
+    private func resetLivePreview() {
+        livePath = nil; liveRenderedCount = 0; strokeMask = nil; activePenGesture = nil
+    }
     private func finishStroke() {
         guard let strokeSave else { return }
+        if preview == nil && activeOptions.style != .eraser, let gesture = activePenGesture, !gesture.points.isEmpty {
+            commitLivePreview(for: gesture)
+        }
         self.strokeSave = nil
+        resetLivePreview()
         if activeOptions.style == .eraser {
             guard !erased.isEmpty else { return }
             committed = committed.enumerated().filter { !erased.contains($0.offset) }.map(\.element)
+            updateLayers {
+                committedLayers = committedLayers.enumerated().compactMap { index, item in
+                    if erased.contains(index) { item.removeFromSuperlayer(); return nil }
+                    return item
+                }
+            }
             drawing = PKDrawing(strokes: committed.map(\.stroke)); erased = []
         } else if let preview {
             committed.append(preview); drawing = PKDrawing(strokes: committed.map(\.stroke)); self.preview = nil
+            if let previewLayer { previewLayer.mask = nil; previewLayer.fillRule = .nonZero; committedLayers.append(previewLayer); self.previewLayer = nil }
         } else { return }
         lastData = drawing.strokes.isEmpty ? nil : drawing.dataRepresentation()
         let b = drawing.bounds
         strokeSave(lastData, b.isNull || b.isEmpty ? nil : Rect(b.minX, b.minY, b.width, b.height))
-        needsDisplay = true
     }
     func finishPendingInput() { finishStroke(); pen.isEnabled = false }
     override func draw(_ dirtyRect: NSRect) {

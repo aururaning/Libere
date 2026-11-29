@@ -56,6 +56,12 @@ import PDFKit
     check(store.pdfPageCount(for: pdf) == 5, "Page count is read from the actual PDF")
     check(store.turnPDFPage(noteID: noteID, blockID: pdf.id, by: 1) && current().pdfPage == 1,
           "A next-page action updates the requested PDF")
+    check(store.setPDFPage(noteID: noteID, blockID: pdf.id, to: 3) && current().pdfPage == 3,
+          "Direct page jump updates the PDF preview page")
+    check(!store.setPDFPage(noteID: noteID, blockID: pdf.id, to: 3),
+          "Jumping to the current page is a clean no-op")
+    check(store.setPDFPage(noteID: noteID, blockID: pdf.id, to: 1) && current().pdfPage == 1,
+          "Direct page jump navigates backward to an arbitrary page")
     check(current().annotations(on: 0) == firstPage && current().annotations(on: 1) == secondPage
           && current(sibling.id) == sibling && note().ink == Data([8, 9]),
           "Navigation retains each page's annotations, other references, and outside handwriting")

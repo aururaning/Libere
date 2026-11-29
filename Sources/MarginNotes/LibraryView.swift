@@ -504,12 +504,14 @@ struct NoteTree: Identifiable {
     @ViewState private var textFile: TextFileSession?
     @ViewState private var exportOriginal = false
     @ViewState private var original: AttachmentExport?
+    @ViewState private var showingThumbnails = false
     private var current: Block? { store.workspace.notes.first { $0.id == noteID && !$0.deleted }?.blocks.first { $0.id == block.id } }
     private var paging: AttachmentPagination { AttachmentPagination(page: page, pageCount: pageCount) }
     private var modeSelection: Binding<String> {
         Binding(get: { mode }, set: { next in
             guard next != mode, store.prepareAttachmentNavigation() else { return }
             mode = next
+            showingThumbnails = false
         })
     }
     var body: some View {
@@ -529,20 +531,30 @@ struct NoteTree: Identifiable {
                         }.pickerStyle(.segmented).frame(maxWidth: 300)
                         Spacer()
                         if current.kind == .pdf {
+                            Button { showingThumbnails.toggle() } label: {
+                                Label(showingThumbnails ? "返回阅读" : "缩略图", systemImage: showingThumbnails ? "doc.richtext" : "square.grid.2x2")
+                            }.buttonStyle(.bordered).accessibilityIdentifier("reader-thumbnails-toggle")
                             Button { turnPage(-1) } label: { Image(systemName: "chevron.left") }.disabled(!paging.hasPrevious).accessibilityLabel("上一页")
                             ReaderPagePicker(page: page, count: pageCount, jump: jumpPage)
                             Button { turnPage(1) } label: { Image(systemName: "chevron.right") }.disabled(!paging.hasNext).accessibilityLabel("下一页")
                         }
-                        Button { zoom = max(0.25, zoom - 0.25) } label: { Image(systemName: "minus.magnifyingglass") }
-                        Text("\(Int((zoom * 100).rounded()))%").font(.caption.monospacedDigit()).frame(width: 42)
-                        Button { zoom = min(6, zoom + 0.25) } label: { Image(systemName: "plus.magnifyingglass") }
-                        Button { zoom = 1 } label: { Image(systemName: "arrow.left.and.right") }.help("适合页面宽度")
+                        if !showingThumbnails {
+                            Button { zoom = max(0.25, zoom - 0.25) } label: { Image(systemName: "minus.magnifyingglass") }
+                            Text("\(Int((zoom * 100).rounded()))%").font(.caption.monospacedDigit()).frame(width: 42)
+                            Button { zoom = min(6, zoom + 0.25) } label: { Image(systemName: "plus.magnifyingglass") }
+                            Button { zoom = 1 } label: { Image(systemName: "arrow.left.and.right") }.help("适合页面宽度")
+                        }
                     }.padding(12)
-                    if mode == "ink" { ScrollView(.horizontal, showsIndicators: false) { InkControls(store: store).padding(.horizontal, 12).padding(.bottom, 8) } }
-                    Text(mode == "text" ? "双击页面空白处添加文字；双击批注编辑，拖动四向箭头移动。" : "页内批注 · 随附件当前页显示 · 页外批注保持不动")
+                    if mode == "ink" && !showingThumbnails { ScrollView(.horizontal, showsIndicators: false) { InkControls(store: store).padding(.horizontal, 12).padding(.bottom, 8) } }
+                    Text(showingThumbnails ? "点击任意页面缩略图立即跳转。" : mode == "text" ? "双击页面空白处添加文字；双击批注编辑，拖动四向箭头移动。" : current.locked ? "附件已锁定 · 预览页保持固定，阅读器可独立翻页批注" : "阅读器与画布预览同步当前页 · 页内批注随页保存")
                         .font(.caption).foregroundStyle(.secondary).padding(.bottom, 8)
                     Divider()
-                    if mode == "notebook", let notebook {
+                    if showingThumbnails && current.kind == .pdf {
+                        PDFThumbnailGridView(store: store, block: current, currentPage: page, pageCount: pageCount) { target in
+                            showingThumbnails = false
+                            jumpPage(target)
+                        }
+                    } else if mode == "notebook", let notebook {
                         NotebookEditor(session: notebook, filename: current.assetName, documentZoom: $zoom,
                                        focus: { store.blockKeyboardFocus = false; store.formatting.clear() })
                     } else if mode == "source", let textFile {
@@ -551,20 +563,30 @@ struct NoteTree: Identifiable {
                     } else {
                         AttachmentSurface(store: store, noteID: noteID, block: current, page: page,
                                       inkEnabled: mode == "ink", textEnabled: mode == "text", fitPage: false, zoom: zoom,
-                                      zoomChanged: { zoom = min(6, max(0.25, $0)) })
-                        .id("\(current.id)-\(page)")
+                                      zoomChanged: { zoom = min(6, max(0.25, $0)) },
+                                      onRequestTextAnnotation: { _ in if store.prepareAttachmentNavigation() { mode = "text" } })
                     }
                 }
                 .navigationTitle(current.assetName)
-                .background(ReaderPagingKeyboard(enabled: current.kind == .pdf, turn: turnPage).frame(width: 0, height: 0))
+                .background(ReaderPagingKeyboard(enabled: current.kind == .pdf && !showingThumbnails, turn: turnPage).frame(width: 0, height: 0))
                 #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
                 #endif
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) { Button("完成", action: close) }
+                    if current.kind == .pdf {
+                        ToolbarItem {
+                            Button(showingThumbnails ? "返回阅读" : "缩略图") { showingThumbnails.toggle() }
+                        }
+                    }
                     #if os(macOS)
-                    ToolbarItem { Button("切换全屏") { NSApp.keyWindow?.toggleFullScreen(nil) } }
+                    ToolbarItem { Button("切换全屏") {
+                        (PDFWindow.shared.existingWindow(store: store, noteID: noteID, blockID: current.id) ?? NSApp.keyWindow)?.toggleFullScreen(nil)
+                    } }
                     #endif
+                    if current.kind == .file && OfficeFileFormat(filename: current.assetName) != nil {
+                        ToolbarItem { Button("用本机应用打开") { store.openExternalFile(current) } }
+                    }
                     ToolbarItem { Button("撤销批注") { store.undo() }.disabled(!store.canUndo) }
                     ToolbarItem { Button("导出原件") {
                         if let url = current.assetID.map({ store.repository.asset($0) }) ?? store.attachmentURL(for: current), let data = try? Data(contentsOf: url) { original = AttachmentExport(data); exportOriginal = true }
@@ -587,7 +609,7 @@ struct NoteTree: Identifiable {
                 }
                 .task(id: current.attachmentContentIdentity) {
                     if current.kind == .pdf {
-                        let startingPage = loadedContent == nil ? (navigation.request?.page ?? initialPage ?? current.pdfPage) : page
+                        let startingPage = loadedContent == nil ? (navigation.request?.page ?? initialPage ?? current.pdfPage) : (current.locked ? page : current.pdfPage)
                         // Save against the outgoing page before a replaced, shorter PDF
                         // clamps the reader. The locked canvas preview remains untouched.
                         guard store.prepareAttachmentNavigation() else { return }
@@ -596,6 +618,11 @@ struct NoteTree: Identifiable {
                         navigation.request = nil
                     }
                     loadedContent = current.attachmentContentIdentity
+                }
+                .onChange(of: current.pdfPage) { _, nextPage in
+                    guard current.kind == .pdf, !current.locked, pageCount > 0 else { return }
+                    let synced = AttachmentPagination(page: nextPage, pageCount: pageCount).page
+                    if synced != page { page = synced }
                 }
                 // Keep saving the window-owned sessions too: a source refresh can
                 // replace the store's session cache while this reader is still open.
@@ -614,8 +641,8 @@ struct NoteTree: Identifiable {
         }
     }
     private func turnPage(_ delta: Int) {
-        guard let next = paging.moved(by: delta), store.prepareAttachmentNavigation() else { return }
-        page = next
+        guard let next = paging.moved(by: delta) else { return }
+        applyPage(next)
     }
     private func close() {
         guard navigation.canClose() else { return }
@@ -628,8 +655,100 @@ struct NoteTree: Identifiable {
         }
     }
     private func jumpPage(_ next: Int) {
-        guard pageCount > 0, (0..<pageCount).contains(next), next != page, store.prepareAttachmentNavigation() else { return }
-        page = next
+        guard pageCount > 0, (0..<pageCount).contains(next), next != page else { return }
+        applyPage(next)
     }
+    private func applyPage(_ next: Int) {
+        guard let current else { return }
+        if !current.locked {
+            if store.setPDFPage(noteID: noteID, blockID: current.id, to: next) { page = next }
+        } else {
+            guard store.prepareAttachmentNavigation() else { return }
+            page = next
+        }
+    }
+}
 
+@MainActor private struct PDFThumbnailGridView: View {
+    @ObservedObject var store: AppStore
+    let block: Block
+    let currentPage: Int
+    let pageCount: Int
+    let selectPage: (Int) -> Void
+
+    var body: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 165, maximum: 220), spacing: 20)], spacing: 22) {
+                ForEach(0..<max(0, pageCount), id: \.self) { index in
+                    PDFThumbnailTile(store: store, block: block, index: index, selected: index == currentPage) {
+                        selectPage(index)
+                    }
+                }
+            }.padding(24)
+        }.frame(maxWidth: .infinity, maxHeight: .infinity).background(Palette.desk)
+    }
+}
+
+@MainActor private struct PDFThumbnailTile: View {
+    @ObservedObject var store: AppStore
+    let block: Block
+    let index: Int
+    let selected: Bool
+    let action: () -> Void
+    @ViewState private var image: CGImage?
+    private var annotations: AttachmentPageAnnotations { block.annotations(on: index) }
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 8) {
+                ZStack(alignment: .topTrailing) {
+                    Group {
+                        if let image {
+                            Image(decorative: image, scale: 1)
+                                .resizable().scaledToFit()
+                        } else {
+                            Color.white.overlay { ProgressView().controlSize(.small) }
+                        }
+                    }
+                    .frame(height: 210)
+                    .frame(maxWidth: .infinity)
+                    .background(Color.white)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected ? Palette.accent : Color.black.opacity(0.12), lineWidth: selected ? 2.5 : 1))
+                    .shadow(color: .black.opacity(selected ? 0.14 : 0.06), radius: selected ? 8 : 4, y: 2)
+
+                    if annotations.ink != nil || !annotations.texts.isEmpty {
+                        Image(systemName: "pencil.and.outline")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(5)
+                            .background(Palette.accent, in: Circle())
+                            .padding(6)
+                    }
+                }
+                Text("第 \(index + 1) 页")
+                    .font(.caption.weight(selected ? .semibold : .regular).monospacedDigit())
+                    .foregroundStyle(selected ? Palette.accent : .primary)
+            }
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+            .accessibilityLabel("跳转到第 \(index + 1) 页")
+            .task(id: "\(block.attachmentContentIdentity)-\(index)") {
+                await Task.yield()
+                guard !Task.isCancelled,
+                      let url = store.attachmentURL(for: block),
+                      let document = PDFDocumentCache.document(at: url),
+                      let page = document.page(at: index) else { return }
+                let paper = PDFPageDrawing.size(of: page)
+                guard paper.width > 0, paper.height > 0 else { return }
+                let scale = min(320 / paper.width, 420 / paper.height)
+                let width = max(1, Int(ceil(paper.width * scale)))
+                let height = max(1, Int(ceil(paper.height * scale)))
+                if let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                           space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) {
+                    PDFPageDrawing.draw(page, in: context, bounds: CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
+                    image = context.makeImage()
+                }
+            }
+    }
 }

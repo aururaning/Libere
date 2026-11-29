@@ -1,6 +1,6 @@
-# 当前验证：Libere 0.7.3（build 32）
+# 当前验证：Libere 0.7.5（build 35）
 
-199 项 XCTest、2215 项优化编译原生检查、18 项桥接测试和 Mac SDK 构建通过。随航 Pencil 书写、手指浏览、切换选择与空白取消选择已获用户实测确认，笔迹保存后可重新解码。新增 iCloud 下载状态、文件夹操作、Markdown 控件与公式回归，详见 [VALIDATION-0.7.3.md](VALIDATION-0.7.3.md)。下方保留历史版本记录；后续不再开发或验证原生 iPad 端。
+206 项 XCTest、3091 项原生检查、18 项桥接测试、离线 WebKit 公式排版及 macOS SDK 构建全部通过。覆盖纵向画布自适应、文本框命中隔离、PDF 画布/全屏页码同步与缩略图跳页、连续等比例缩放、Office 三件套 QuickLook 预览与外部打开，以及扩展 LaTeX 语法，详见 [VALIDATION-0.7.5.md](VALIDATION-0.7.5.md)。下方保留历史版本记录；后续不再开发或验证原生 iPad 端。
 
 # 验证记录 · Libere 0.7.1
 

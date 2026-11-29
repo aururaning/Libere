@@ -96,6 +96,7 @@ enum EditorTool: String, CaseIterable {
     let formatting = TextFormatting()
     var cloud: CloudSync?
     private var saveTask: Task<Void, Never>?
+    private var lastCanvasViewportHeight: Double = 0
     private var persistedWorkspace: Workspace?
     private var persistedStamp: WorkspaceDiskStamp?
     private struct WorkspaceDiskStamp: Equatable {
@@ -309,8 +310,14 @@ enum EditorTool: String, CaseIterable {
             pages[String(destination.page)] = annotations
             workspace.notes[index].blocks[block].pageAnnotations = pages
         } else {
+            let beforeBottom = workspace.notes[index].contentBottom
+            let beforeHeight = workspace.notes[index].canvasHeight
             workspace.notes[index].ink = data; workspace.notes[index].inkBounds = bounds
-            workspace.notes[index].extendCanvasForContent()
+            if workspace.notes[index].canvasHeight == beforeHeight && workspace.notes[index].contentBottom + 1 < beforeBottom {
+                workspace.notes[index].trimCanvasForShrink(minimumHeight: visibleCanvasHeightFloor())
+            } else {
+                workspace.notes[index].extendCanvasForContent()
+            }
         }
         workspace.notes[index].touch(device); dirty(destination.noteID)
         // A lifted pen is durable before navigation, backgrounding, or closing the window.
@@ -340,7 +347,7 @@ enum EditorTool: String, CaseIterable {
     func pdfPageCount(for block: Block) -> Int {
         guard block.kind == .pdf, let url = attachmentURL(for: block),
               (try? iCloudFiles.requireLocal(url)) != nil,
-              let document = PDFDocument(url: url), !document.isLocked else { return 0 }
+              let document = PDFDocumentCache.document(at: url), !document.isLocked else { return 0 }
         return document.pageCount
     }
     /// Commit input before the outgoing editor is destroyed, including editors with
@@ -366,6 +373,17 @@ enum EditorTool: String, CaseIterable {
         guard !block.locked,
               let next = AttachmentPagination(page: block.pdfPage, pageCount: pdfPageCount(for: block)).moved(by: delta),
               prepareAttachmentNavigation() else { return false }
+        workspace.notes[note].blocks[index].pdfPage = next
+        workspace.notes[note].touch(device); dirty(noteID)
+        return flush()
+    }
+    @discardableResult func setPDFPage(noteID: UUID, blockID: UUID, to target: Int) -> Bool {
+        guard let note = workspace.notes.firstIndex(where: { $0.id == noteID && !$0.deleted }),
+              let index = workspace.notes[note].blocks.firstIndex(where: { $0.id == blockID }) else { return false }
+        let block = workspace.notes[note].blocks[index]
+        let count = pdfPageCount(for: block)
+        let next = AttachmentPagination(page: target, pageCount: count).page
+        guard !block.locked, count > 0, next != block.pdfPage, prepareAttachmentNavigation() else { return false }
         workspace.notes[note].blocks[index].pdfPage = next
         workspace.notes[note].touch(device); dirty(noteID)
         return flush()
@@ -436,13 +454,25 @@ enum EditorTool: String, CaseIterable {
         }
         return copy
     }
+    private func visibleCanvasHeightFloor() -> Double {
+        guard lastCanvasViewportHeight > 0, zoom > 0 else { return 0 }
+        return lastCanvasViewportHeight / zoom
+    }
     func edit(_ change: (inout Note) -> Void) {
         guard let i = workspace.notes.firstIndex(where: { $0.id == selection }) else { return }
-        change(&workspace.notes[i]); workspace.notes[i].extendCanvasForContent()
+        let beforeBottom = workspace.notes[i].contentBottom
+        let beforeHeight = workspace.notes[i].canvasHeight
+        change(&workspace.notes[i])
+        if workspace.notes[i].canvasHeight == beforeHeight && workspace.notes[i].contentBottom + 1 < beforeBottom {
+            workspace.notes[i].trimCanvasForShrink(minimumHeight: visibleCanvasHeightFloor())
+        } else {
+            workspace.notes[i].extendCanvasForContent()
+        }
         workspace.notes[i].touch(device); dirty(workspace.notes[i].id)
     }
     /// Called only for a viewport resize, page change, or explicit fit command — never scrolling.
     func fitCanvasToViewport(_ size: CGSize) {
+        if size.height > 0 && size.height.isFinite { lastCanvasViewportHeight = Double(size.height) }
         guard fitToWidth, size.width > 0, size.height > 0,
               let index = workspace.notes.firstIndex(where: { $0.id == selection }) else { return }
         var fitted = workspace.notes[index]
@@ -1080,7 +1110,9 @@ enum EditorTool: String, CaseIterable {
         let collapsing = block.collapsed != true
         let frame = CanvasLayout.clamp(Rect(block.frame.x, block.frame.y, block.frame.width, collapsing ? Block.collapsedHeight : (block.expandedHeight ?? 500)), to: note.paper, canvasWidth: note.width, minimumHeight: collapsing ? Block.collapsedHeight : 80)
         let anchor = note.anchors.first { $0.id == block.anchorID }
-        guard let blocks = CanvasLayout.placing(id, frame: frame, anchor: anchor, in: note) else { return }
+        guard let blocks = CanvasLayout.placing(id, frame: frame, anchor: anchor, in: note) else {
+            message = "展开后超出固定页面边界，请调整位置或切换纵向长页。"; return
+        }
         checkpoint(); edit { note in
             note.blocks = blocks
             if let i = note.blocks.firstIndex(where: { $0.id == id }) {

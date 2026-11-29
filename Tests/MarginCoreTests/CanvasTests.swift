@@ -111,4 +111,58 @@ final class CanvasTests: XCTestCase {
         note.paper = .a4; note.fitCanvas(width: 2000, height: 1800)
         XCTAssertEqual(note.width, 794); XCTAssertEqual(note.height, 1123)
     }
+    func testCanvasExtentClosedFormMatchesIterativeExpansion() {
+        XCTAssertEqual(CanvasExtent.expandedHeight(current: 1200, contentBottom: 1199), 2223)
+        let huge = CanvasExtent.expandedHeight(current: 1123, contentBottom: 50000)
+        XCTAssertGreaterThan(huge, 75000)
+        XCTAssertLessThan(50000, huge * (2.0 / 3.0))
+    }
+    func testCanvasTrimReclaimsExcessBlankSpaceWithHysteresis() {
+        var note = Note(title: "长页回缩")
+        let tall = Block(.text, frame: Rect(40, 12000, 300, 400))
+        note.blocks = [Block(.text, frame: Rect(40, 40, 300, 200)), tall]
+        note.extendCanvasForContent()
+        let expanded = note.canvasHeight ?? 0
+        XCTAssertGreaterThan(expanded, 18000)
+        note.blocks.removeLast()
+        note.trimCanvasForShrink(minimumHeight: 1123)
+        XCTAssertEqual(note.canvasHeight, 1123)
+        // Partial shrink preserves generous margin without re-expanding on minor addition.
+        note.canvasHeight = 20000
+        note.blocks = [Block(.text, frame: Rect(40, 2400, 300, 600))]
+        note.trimCanvasForShrink(minimumHeight: 1123)
+        let trimmed = note.canvasHeight ?? 0
+        XCTAssertLessThan(trimmed, 8000)
+        XCTAssertGreaterThan(trimmed, 4500)
+        XCTAssertLessThan(3000, trimmed * (2.0 / 3.0))
+        XCTAssertEqual(CanvasExtent.expandedHeight(current: trimmed, contentBottom: 3000), trimmed)
+    }
+    func testManyBlocksAndAnchorsComputeExtentAndNearestQuickly() {
+        var note = Note(title: "大量批注")
+        for i in 0..<250 {
+            let block = Block(.text, frame: Rect(Double((i % 5) * 260 + 20), Double((i / 5) * 180 + 20), 220, 120))
+            let anchor = AnnotationAnchor(ownerID: block.id, label: "批注 \(i)", u: 1.0, v: 0.2, edge: .leading)
+            note.blocks.append(block)
+            note.anchors.append(anchor)
+        }
+        let extent = note.contentExtent()
+        XCTAssertEqual(extent.right, note.contentRight)
+        XCTAssertEqual(extent.bottom, note.contentBottom)
+        let probe = Rect(note.blocks[120].frame.maxX + 4, note.blocks[120].frame.y + 24, 180, 100)
+        XCTAssertEqual(CanvasLayout.nearest(to: probe, note: note, tolerance: 20)?.id, note.anchors[120].id)
+    }
+    func testOfficeFileFormatsRecognizedAndCategorized() {
+        XCTAssertEqual(OfficeFileFormat(filename: "报告.doc"), .word)
+        XCTAssertEqual(OfficeFileFormat(filename: "Report.DOCX"), .word)
+        XCTAssertEqual(OfficeFileFormat(filename: "讲稿.ppt"), .powerpoint)
+        XCTAssertEqual(OfficeFileFormat(filename: "Deck.pptx"), .powerpoint)
+        XCTAssertEqual(OfficeFileFormat(filename: "预算.xls"), .excel)
+        XCTAssertEqual(OfficeFileFormat(filename: "Sheet.xlsx"), .excel)
+        XCTAssertNil(OfficeFileFormat(filename: "notes.md"))
+        XCTAssertNil(OfficeFileFormat(filename: "paper.pdf"))
+        for ext in ["doc", "docx", "ppt", "pptx", "xls", "xlsx"] {
+            XCTAssertNil(AttachmentFormat(filename: "sample." + ext))
+            XCTAssertEqual(ClipboardArchive.category(for: "sample." + ext), "文档")
+        }
+    }
 }

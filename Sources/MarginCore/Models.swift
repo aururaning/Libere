@@ -157,14 +157,25 @@ public struct Note: Identifiable, Codable, Equatable, Sendable {
     public var conflictOf: UUID?
     public init(title: String, parent: UUID? = nil, folder: Bool = false) { self.title = title; parentID = parent; isFolder = folder }
     public mutating func touch(_ device: String) { version.tick(device); revision = UUID(); modifiedAt = Date() }
-    public var contentRight: Double {
-        max(blocks.map(\.frame.maxX).max() ?? 0, inkBounds?.maxX ?? 0,
-            anchors.compactMap { CanvasLayout.point($0, blocks: blocks).map { $0.x + 12 } }.max() ?? 0)
+    public func contentExtent() -> (right: Double, bottom: Double) {
+        var right = inkBounds?.maxX ?? 0
+        var bottom = inkBounds?.maxY ?? 0
+        for block in blocks {
+            right = max(right, block.frame.maxX)
+            bottom = max(bottom, block.frame.maxY)
+        }
+        if !anchors.isEmpty {
+            let frames = Dictionary(blocks.map { ($0.id, $0.frame) }, uniquingKeysWith: { first, _ in first })
+            for anchor in anchors {
+                guard let owner = frames[anchor.ownerID] else { continue }
+                right = max(right, owner.x + owner.width * anchor.u + 12)
+                bottom = max(bottom, owner.y + owner.height * anchor.v + 12)
+            }
+        }
+        return (right, bottom)
     }
-    public var contentBottom: Double {
-        max(blocks.map(\.frame.maxY).max() ?? 0, inkBounds?.maxY ?? 0,
-            anchors.compactMap { CanvasLayout.point($0, blocks: blocks).map { $0.y + 12 } }.max() ?? 0)
-    }
+    public var contentRight: Double { contentExtent().right }
+    public var contentBottom: Double { contentExtent().bottom }
     public var width: Double {
         guard paper.isContinuous else { return paper.width }
         return max(320, canvasWidth ?? paper.width, contentRight)
@@ -175,14 +186,22 @@ public struct Note: Identifiable, Codable, Equatable, Sendable {
     }
     public mutating func extendCanvasForContent() {
         guard paper.isContinuous else { return }
-        canvasHeight = height
-        if let canvasWidth, contentRight > canvasWidth { self.canvasWidth = contentRight }
+        let extent = contentExtent()
+        canvasHeight = CanvasExtent.expandedHeight(current: max(paper.height, canvasHeight ?? 0), contentBottom: extent.bottom)
+        if let canvasWidth, extent.right > canvasWidth { self.canvasWidth = extent.right }
+    }
+    public mutating func trimCanvasForShrink(minimumHeight: Double? = nil) {
+        guard paper.isContinuous else { return }
+        let floorHeight = max(paper.height, minimumHeight ?? 0)
+        let extent = contentExtent()
+        canvasHeight = CanvasExtent.trimmedHeight(current: canvasHeight ?? floorHeight, minimum: floorHeight, contentBottom: extent.bottom)
     }
     public mutating func fitCanvas(width viewportWidth: Double, height viewportHeight: Double) {
         guard paper.isContinuous, viewportWidth.isFinite, viewportHeight.isFinite,
               viewportWidth > 0, viewportHeight > 0 else { return }
-        canvasWidth = max(320, viewportWidth, contentRight)
-        canvasHeight = CanvasExtent.expandedHeight(current: max(height, viewportHeight), contentBottom: contentBottom)
+        let extent = contentExtent()
+        canvasWidth = max(320, viewportWidth, extent.right)
+        canvasHeight = CanvasExtent.expandedHeight(current: max(paper.height, canvasHeight ?? 0, viewportHeight), contentBottom: extent.bottom)
     }
     public var summary: String {
         // Folder cards need a short excerpt, not a joined copy of every text block.
@@ -203,16 +222,35 @@ public struct Note: Identifiable, Codable, Equatable, Sendable {
 }
 
 public enum CanvasExtent {
-    /// At two thirds, double the remaining blank space. No scroll offset is involved.
-    /// Large pasted/moved content catches up in a few geometric steps, never pixel loops.
+    /// At two thirds, double the remaining blank space in O(1) closed-form steps.
     public static func expandedHeight(current: Double, contentBottom: Double) -> Double {
         var height = current.isFinite ? max(1, current) : 1123
         guard contentBottom.isFinite, contentBottom > 0 else { return height }
         if contentBottom >= height { height = contentBottom + max(256, height / 3) }
-        while contentBottom >= height * (2.0 / 3.0) {
-            height = contentBottom + 2 * (height - contentBottom)
+        if contentBottom >= height * (2.0 / 3.0) {
+            let remaining = height - contentBottom
+            if remaining > 0 {
+                let ratio = contentBottom / (2 * remaining)
+                let steps = ratio.isFinite && ratio >= 1 ? min(1024, Int(floor(log2(ratio))) + 1) : 1
+                height = contentBottom + scalbn(remaining, steps)
+                if contentBottom >= height * (2.0 / 3.0) {
+                    height = contentBottom + 2 * (height - contentBottom)
+                }
+            }
         }
         return ceil(height)
+    }
+    /// Trim excess trailing blank space after content moves up or shrinks, keeping hysteresis
+    /// so subsequent minor edits do not oscillate between shrinking and expanding.
+    public static func trimmedHeight(current: Double, minimum: Double, contentBottom: Double) -> Double {
+        let floorHeight = minimum.isFinite && minimum > 0 ? max(1, minimum) : 1123
+        let safeCurrent = current.isFinite ? max(floorHeight, current) : floorHeight
+        let bottom = contentBottom.isFinite ? max(0, contentBottom) : 0
+        let expanded = expandedHeight(current: safeCurrent, contentBottom: bottom)
+        let blank = expanded - bottom
+        guard expanded > floorHeight, blank > max(floorHeight * 2, bottom * 1.25) else { return expanded }
+        let target = bottom > 0 ? max(floorHeight, ceil(bottom * 1.6 + 256)) : floorHeight
+        return min(expanded, target)
     }
 }
 public struct Workspace: Codable, Equatable, Sendable {

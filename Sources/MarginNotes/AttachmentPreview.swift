@@ -1,6 +1,9 @@
 import SwiftUI
 import WebKit
 import UniformTypeIdentifiers
+#if os(macOS)
+import QuickLookUI
+#endif
 #if SWIFT_PACKAGE
 import MarginCore
 #endif
@@ -52,6 +55,102 @@ struct GenericFileDescriptor: Equatable {
         #endif
     }
 }
+
+#if os(macOS)
+@MainActor final class OfficeQuickLookHost: NSView {
+    private let preview: QLPreviewView?
+    private var pendingURL: URL?
+    private var currentURL: URL?
+    private var lastStamp: (Date?, UInt64?)?
+    private var isTornDown = false
+    var allowsInteraction = false
+    override var isFlipped: Bool { true }
+    override init(frame frameRect: NSRect) {
+        preview = QLPreviewView(frame: frameRect, style: .normal)
+        super.init(frame: frameRect)
+        if let preview {
+            preview.autostarts = true
+            addSubview(preview)
+        }
+    }
+    required init?(coder: NSCoder) { fatalError("Use init(frame:)") }
+    override func layout() {
+        super.layout()
+        preview?.frame = bounds
+    }
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil, !isTornDown else { return }
+        syncPreviewItem()
+    }
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        allowsInteraction ? super.hitTest(point) : nil
+    }
+    override func scrollWheel(with event: NSEvent) {
+        if !allowsInteraction {
+            var current = superview
+            while let view = current {
+                if let viewport = view as? CanvasScrollView { viewport.scrollWheel(with: event); return }
+                current = view.superview
+            }
+        }
+        super.scrollWheel(with: event)
+    }
+    override func magnify(with event: NSEvent) {
+        // Enclosing CanvasViewport owns zoom uniformly.
+    }
+    func update(url: URL, interactive: Bool) {
+        allowsInteraction = interactive
+        pendingURL = url
+        guard window != nil, !isTornDown else { return }
+        syncPreviewItem()
+    }
+    private func syncPreviewItem() {
+        guard window != nil, !isTornDown, let url = pendingURL else { return }
+        let attrs = try? FileManager.default.attributesOfItem(atPath: url.path)
+        let stamp = (attrs?[.modificationDate] as? Date, (attrs?[.size] as? NSNumber)?.uint64Value)
+        if currentURL != url {
+            currentURL = url
+            lastStamp = stamp
+            preview?.previewItem = url as QLPreviewItem
+        } else if let prev = lastStamp, prev != stamp {
+            lastStamp = stamp
+            preview?.refreshPreviewItem()
+        }
+    }
+    func teardown() {
+        isTornDown = true
+        pendingURL = nil
+        currentURL = nil
+        // QLPreviewView asserts internally if close() or previewItem = nil runs
+        // before activation or after AppKit already deactivated it on window/view removal.
+    }
+}
+
+@MainActor struct OfficePreview: NSViewRepresentable {
+    let url: URL
+    var interactive = false
+    func makeNSView(context: Context) -> OfficeQuickLookHost {
+        let view = OfficeQuickLookHost(frame: .zero)
+        view.update(url: url, interactive: interactive)
+        return view
+    }
+    func updateNSView(_ view: OfficeQuickLookHost, context: Context) {
+        view.update(url: url, interactive: interactive)
+    }
+    static func dismantleNSView(_ view: OfficeQuickLookHost, coordinator: ()) {
+        view.teardown()
+    }
+}
+#else
+@MainActor struct OfficePreview: View {
+    let url: URL
+    var interactive = false
+    var body: some View {
+        GenericFilePreview(url: url, filename: url.lastPathComponent)
+    }
+}
+#endif
 
 @MainActor final class AttachmentNavigation: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     var html: String?
@@ -110,7 +209,7 @@ struct GenericFileDescriptor: Equatable {
 @MainActor struct AttachmentWebView: View {
     let html: String
     var heightChanged: ((CGFloat) -> Void)? = nil
-    var body: some View { VectorWebSurface { AttachmentNativeWebView(html: html, heightChanged: heightChanged, pageScale: $0) } }
+    var body: some View { VectorWebSurface { AttachmentNativeWebView(html: html, heightChanged: heightChanged) } }
 }
 #if os(macOS)
 @MainActor final class AttachmentContentWebView: WKWebView {
@@ -129,11 +228,10 @@ struct GenericFileDescriptor: Equatable {
 @MainActor struct AttachmentNativeWebView: NSViewRepresentable {
     let html: String
     var heightChanged: ((CGFloat) -> Void)? = nil
-    var pageScale: CGFloat = 1
     func makeCoordinator() -> AttachmentNavigation { AttachmentNavigation() }
     func makeNSView(context: Context) -> WKWebView { context.coordinator.makeView() }
     func updateNSView(_ view: WKWebView, context: Context) {
-        WebVectorScale.apply(pageScale, to: view)
+        WebVectorScale.apply(to: view)
         (view as? AttachmentContentWebView)?.scrollsWithPaper = heightChanged != nil
         context.coordinator.heightChanged = heightChanged; context.coordinator.load(html, in: view)
     }
@@ -142,12 +240,11 @@ struct GenericFileDescriptor: Equatable {
 @MainActor struct AttachmentNativeWebView: UIViewRepresentable {
     let html: String
     var heightChanged: ((CGFloat) -> Void)? = nil
-    var pageScale: CGFloat = 1
     func makeCoordinator() -> AttachmentNavigation { AttachmentNavigation() }
     func makeUIView(context: Context) -> WKWebView { context.coordinator.makeView() }
     func updateUIView(_ view: WKWebView, context: Context) {
         view.scrollView.isScrollEnabled = heightChanged == nil
-        WebVectorScale.apply(pageScale, to: view)
+        WebVectorScale.apply(to: view)
         context.coordinator.heightChanged = heightChanged; context.coordinator.load(html, in: view)
     }
 }

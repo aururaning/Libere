@@ -162,4 +162,16 @@ final class CanvasHitTestingTests: XCTestCase {
         let block = note.blocks[0]
         XCTAssertEqual(CanvasHitTesting.target(x: block.frame.maxX - 1, y: block.frame.maxY - 1, in: note, selected: block.id), .block(block.id))
     }
+    func testSelectedTextBlockIsNotBlockedByItsOwnAnchor() {
+        var note = fixture([Rect(80, 80, 360, 240)])
+        let owner = note.blocks[0]
+        let anchor = AnnotationAnchor(ownerID: owner.id, label: "内部批注", u: 0.15, v: 0.15)
+        note.anchors = [anchor]
+        let point = CanvasLayout.point(anchor, blocks: note.blocks)!
+        for zoom in [0.25, 0.5, 1.0, 2.0] {
+            let regions = CanvasHitTesting.anchorRegions(anchor, in: note, selected: owner.id, zoom: zoom)
+            XCTAssertFalse(regions.contains { CanvasItemGeometry.contains($0, x: point.x, y: point.y) })
+            XCTAssertEqual(CanvasHitTesting.target(x: point.x, y: point.y, in: note, selected: owner.id, zoom: zoom), .block(owner.id))
+        }
+    }
 }

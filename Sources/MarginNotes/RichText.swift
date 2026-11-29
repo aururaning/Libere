@@ -252,7 +252,7 @@ enum TextAction { case bold, italic, highlight, grow(Double), font(String), font
             guard let callback = parent.measuredHeight else { return }
             var block = parent.block
             if let text { block.text = text; block.rtf = data }
-            let key = "\(block.frame.width)|\(block.fontSize)|\(block.text)|\(block.rtf?.hashValue ?? 0)"
+            let key = "\(block.frame.width)|\(block.fontSize)|\(block.fontFamily ?? "")|\(block.text)|\(block.rtf?.hashValue ?? 0)"
             guard key != lastMeasurement else { return }; lastMeasurement = key
             let height = TextBlockLayout.height(block)
             DispatchQueue.main.async { callback(block, height) }
@@ -342,7 +342,7 @@ enum TextAction { case bold, italic, highlight, grow(Double), font(String), font
             guard let callback = parent.measuredHeight else { return }
             var block = parent.block
             if let text { block.text = text; block.rtf = data }
-            let key = "\(block.frame.width)|\(block.fontSize)|\(block.text)|\(block.rtf?.hashValue ?? 0)"
+            let key = "\(block.frame.width)|\(block.fontSize)|\(block.fontFamily ?? "")|\(block.text)|\(block.rtf?.hashValue ?? 0)"
             guard key != lastMeasurement else { return }; lastMeasurement = key
             let height = TextBlockLayout.height(block)
             DispatchQueue.main.async { callback(block, height) }

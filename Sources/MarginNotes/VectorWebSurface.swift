@@ -9,26 +9,25 @@ extension EnvironmentValues {
     }
 }
 
-/// WebKit lays out the same logical page but rasterizes its fonts, MathML and SVG at the
-/// actual on-screen size. The inverse transform only compensates document coordinates;
-/// it is cancelled by the enclosing canvas zoom, not used to enlarge a small bitmap.
+/// Keep web layout in paper coordinates. The native canvas owns display scaling.
+/// Changing both WebKit pageZoom and an inverse SwiftUI transform caused fractional
+/// viewport rounding to rewrap text during a pinch, moving it relative to saved ink.
 @MainActor struct VectorWebSurface<Content: View>: View {
-    @Environment(\.canvasRenderScale) private var canvasScale
-    @ViewBuilder var content: (CGFloat) -> Content
+    @ViewBuilder var content: () -> Content
     var body: some View {
         GeometryReader { geometry in
-            let scale = CGFloat(max(1, canvasScale))
-            content(scale)
-                .frame(width: geometry.size.width * scale, height: geometry.size.height * scale)
-                .scaleEffect(1 / scale, anchor: .topLeading)
-                .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
+            content().frame(width: geometry.size.width, height: geometry.size.height)
         }.clipped()
     }
 }
 
 @MainActor enum WebVectorScale {
-    static func apply(_ scale: CGFloat, to view: WKWebView) {
-        if abs(view.pageZoom - scale) > 0.0001 { view.pageZoom = scale }
+    static func apply(to view: WKWebView) {
+        if view.pageZoom != 1 { view.pageZoom = 1 }
+        #if os(macOS)
+        view.allowsMagnification = false
+        if view.magnification != 1 { view.magnification = 1 }
+        #endif
         #if os(iOS)
         // The outer canvas owns the two-finger gesture; preserve one-finger web scrolling.
         view.scrollView.pinchGestureRecognizer?.isEnabled = false

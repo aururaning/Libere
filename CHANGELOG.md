@@ -1,5 +1,14 @@
 # 版本更新日志
 
+## 0.7.5（build 35）· 2026-11-29
+
+- **Markdown 与离线 LaTeX 公式增强**：补全 `\dots` 全系列（`\dots`/`\dotsb`/`\dotsc`/`\dotsi`/`\dotsm`/`\dotso`/`\hdots`/`\iddots`）、双竖线 `\|`、否定 `\not`、上下装饰与可伸缩箭头（`\xrightarrow`/`\xleftarrow`）、`\boxed`、`\cancel`、`\textcolor`、`\phantom`、`\pmod`、扩展文字/算子命令、嵌套数学环境（`align`/`equation`/`split`/`array`/`rcases`/`dcases` 及可选行距）、行内 `%` 注释与 Markdown 独立数学环境块识别。
+- **Office 三件套支持（Word / PowerPoint / Excel）**：支持 `.doc`/`.docx`/`.ppt`/`.pptx`/`.xls`/`.xlsx` 在画布与阅读器内通过原生 QuickLook 实时预览；双击或点击打开按钮直接调用本机对应应用编辑，同时保持原文件只读索引与字节完整。
+- **PDF 同步翻页与全屏缩略图**：画布预览与全屏/独立阅读器共享同一页码状态（未锁定时双向实时同步）；新增页码直接输入跳转框，以及全屏「缩略图」网格视图快速浏览跳页。
+- **画布与文本框底层优化**：重构纵向无限画布增删与 `O(B+A)` 空间计算、收起块展开 Z 序栈化置顶防遮挡、修复文本框前 4 行命中与编辑焦点定位、统一连续等比例原生画布缩放（消除文字/Markdown 排版跳动与笔迹漂移）。
+- 验证：206 项 XCTest、3091 项原生检查、18 项桥接测试、WebKit 公式与 Mac SDK 构建全部通过。
+
+
 ## 0.7.3（build 32）· 2026-11-27
 
 - 修复 iCloud 文件已下载却仍显示等待，跟踪 Finder 下载并提供重新检查。

@@ -38,11 +38,11 @@ public struct CanvasItemGeometry: Equatable, Sendable {
         let length = min(frame.width, frame.height, max(36, 40 / max(0.25, zoom)))
         return Rect(frame.maxX - length, frame.maxY - length, length, length)
     }
-    /// PDF navigation owns the entire footer. Keep the resize target and its
-    /// visible handle in the preview, including at small sizes and low zoom.
+    /// PDF and Office previews own their footer strip. Keep the resize target and its
+    /// visible handle inside the preview area, including at small sizes and low zoom.
     public static func resizeCorner(for block: Block, frame proposed: Rect? = nil, zoom: Double) -> Rect {
         let frame = proposed ?? displayFrame(block)
-        guard block.kind == .pdf else { return resizeCorner(for: frame, zoom: zoom) }
+        guard block.kind == .pdf || OfficeFileFormat(filename: block.assetName) != nil else { return resizeCorner(for: frame, zoom: zoom) }
         let preview = Rect(frame.x, frame.y + Block.collapsedHeight, frame.width,
                            max(0, frame.height - Block.collapsedHeight - pdfFooterHeight))
         return resizeCorner(for: preview, zoom: zoom)
@@ -64,7 +64,7 @@ public enum CanvasHitTesting {
                 exclusions.append(Rect(frame.x, frame.maxY - CanvasItemGeometry.pdfFooterHeight,
                                        frame.width, CanvasItemGeometry.pdfFooterHeight))
             }
-            if block.anchorID == anchor.id { exclusions.append(frame) }
+            if block.anchorID == anchor.id || anchor.ownerID == block.id { exclusions.append(frame) }
             for exclusion in exclusions { regions = regions.flatMap { subtract(exclusion, from: $0) } }
         }
         return regions
