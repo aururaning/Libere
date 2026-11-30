@@ -17,4 +17,4 @@
 
 ## 安装
 
-保存并退出旧版后安装 `Libere-0.7.7-arm64.pkg`（Apple Silicon Mac，macOS 14 及以上，SHA-256：`8a1f52b440f3e288f60633726da9e8abe9fb53f87a4431247c34466453d9be56`）。安装包为临时签名（`ad-hoc`），尚未经过 Apple 公证；首次打开若提示未验证开发者，可在系统「隐私与安全性」中点击仍要打开。
+保存并退出旧版后安装 `Libere-0.7.7-arm64.pkg`（Apple Silicon Mac，macOS 14 及以上，SHA-256：`3fce58986f36ae26130bbc701490c795f3483bffe18150139f8bdbf5bbd50073`）。安装包为临时签名（`ad-hoc`），尚未经过 Apple 公证；首次打开若提示未验证开发者，可在系统「隐私与安全性」中点击仍要打开。
