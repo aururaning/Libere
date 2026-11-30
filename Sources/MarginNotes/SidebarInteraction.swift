@@ -102,6 +102,7 @@ extension UTType { static let liberePage = UTType(exportedAs:"app.marginnotes.pa
 }
 
 @MainActor struct PageDragRow<Content: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var store: AppStore
     let note: Note
     @ViewBuilder let content: () -> Content
@@ -139,6 +140,7 @@ extension UTType { static let liberePage = UTType(exportedAs:"app.marginnotes.pa
                         .padding(.trailing,4).allowsHitTesting(false)
                 }
             }
+            .animation(Motion.animation(Motion.gentle, reduceMotion: reduceMotion), value: store.pageDropPlacement)
     }
 }
 

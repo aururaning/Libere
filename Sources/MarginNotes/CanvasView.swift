@@ -144,6 +144,7 @@ struct AnchorHitShape: Shape {
     var body: some View { Rectangle().fill(ImagePaint(image: Self.tile)) }
 }
 @MainActor struct BlockCard: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var store: AppStore
     @ObservedObject private var pointer: CanvasPointerInteraction
     let block: Block
@@ -208,16 +209,23 @@ struct AnchorHitShape: Shape {
                         }
                     } else { selectableContents.environment(\.canvasRenderScale, store.zoom) }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
-
+                    .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
             .frame(width: frame.width, height: frame.height)
             .contentShape(Rectangle())
             .background { focusBoundary }
-            .background(Palette.tint(block.tint))
+            .background {
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(Palette.tint(block.tint))
+                    .shadow(color: .black.opacity(selected ? 0.10 : 0.03), radius: selected ? 8 : 2, y: selected ? 3 : 1)
+                    .animation(Motion.animation(Motion.gentle, reduceMotion: reduceMotion), value: selected)
+            }
             .overlay(alignment: .leading) { if block.quote { Rectangle().fill(Palette.accent.opacity(0.6)).frame(width: 3) } }
             .clipShape(RoundedRectangle(cornerRadius: 8))
-            .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected || snapTarget != nil ? Palette.accent : Color.black.opacity(0.08), lineWidth: selected ? 1.5 : 1))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(selected || snapTarget != nil ? Palette.accent : Color.black.opacity(0.08), lineWidth: selected ? 1.5 : 1)
+                .animation(Motion.animation(Motion.gentle, reduceMotion: reduceMotion), value: selected))
+            .animation(Motion.animation(Motion.snappy, reduceMotion: reduceMotion), value: block.collapsed == true)
             .overlay {
                 if block.kind == .text && !editing {
                     #if os(macOS)
@@ -241,6 +249,7 @@ struct AnchorHitShape: Shape {
                             .onEnded { endDrag($0.translation) })
                         #endif
                         .padding(.bottom, frame.maxY - resizeFrame.maxY)
+                        .transition(.opacity.combined(with: .scale(scale: 0.85)))
                 }
             }
             .overlay(alignment: .topLeading) {
@@ -250,6 +259,7 @@ struct AnchorHitShape: Shape {
                         path.move(to: CGPoint(x: p.x - frame.x, y: -30)); path.addLine(to: CGPoint(x: p.x - frame.x, y: frame.height + 30))
                     }.stroke(Palette.accent, style: StrokeStyle(lineWidth: 1, dash: [4, 3])).allowsHitTesting(false)
                     Text("吸附 · \(anchor.label)").font(.caption2).padding(5).foregroundStyle(.white).background(Palette.accent, in: Capsule()).offset(y: -28).allowsHitTesting(false)
+                        .transition(.opacity.combined(with: .scale(scale: 0.92)))
                 }
             }
             .contextMenu {

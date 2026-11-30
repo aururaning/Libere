@@ -253,17 +253,21 @@ struct ClipboardMoveHistoryPlan: Sendable {
 }
 
 @MainActor struct ClipboardMoveStatusView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var coordinator: ClipboardMoveCoordinator
     var body: some View {
-        if let status = coordinator.status {
-            HStack(spacing: 8) {
-                if coordinator.isBusy { ProgressView().progressViewStyle(.linear).frame(width: 84) }
-                Text(status).font(.system(size: 14))
-                if !coordinator.isBusy { Button("关闭") { coordinator.clearStatus() }.buttonStyle(.plain) }
-            }.padding(.horizontal, 14).padding(.vertical, 10)
-                .background(.regularMaterial, in: Capsule()).padding(16)
-                .accessibilityIdentifier("clipboard-move-status")
-        }
+        Group {
+            if let status = coordinator.status {
+                HStack(spacing: 8) {
+                    if coordinator.isBusy { ProgressView().progressViewStyle(.linear).frame(width: 84) }
+                    Text(status).font(.system(size: 14))
+                    if !coordinator.isBusy { Button("关闭") { coordinator.clearStatus() }.buttonStyle(.plain) }
+                }.padding(.horizontal, 14).padding(.vertical, 10)
+                    .background(.regularMaterial, in: Capsule()).padding(16)
+                    .accessibilityIdentifier("clipboard-move-status")
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }.animation(Motion.animation(Motion.gentle, reduceMotion: reduceMotion), value: coordinator.status)
     }
 }
 

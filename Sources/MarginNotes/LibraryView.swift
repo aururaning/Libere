@@ -33,6 +33,7 @@ struct NoteTree: Identifiable {
 }
 
 @MainActor struct LibraryView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var store: AppStore
     var openStorage: () -> Void = {}
     var openAgent: () -> Void = {}
@@ -170,8 +171,10 @@ struct NoteTree: Identifiable {
                                 if item.hasChildren {
                                     SidebarDisclosureButton(pageID: item.note.id, title: item.note.title,
                                         expanded: store.expandedPages.contains(item.note.id), selected: store.selection == item.note.id) {
-                                        if store.expandedPages.contains(item.note.id) { store.expandedPages.remove(item.note.id) }
-                                        else { store.expandedPages.insert(item.note.id) }
+                                        Motion.perform(reduceMotion: reduceMotion) {
+                                            if store.expandedPages.contains(item.note.id) { store.expandedPages.remove(item.note.id) }
+                                            else { store.expandedPages.insert(item.note.id) }
+                                        }
                                     }
                                 } else { Color.clear.frame(width: SidebarDisclosureButton.size.width, height: SidebarDisclosureButton.size.height) }
                                 row(item.note)
@@ -349,6 +352,7 @@ struct NoteTree: Identifiable {
                 Label(store.cloudStatus, systemImage: "icloud")
             }.buttonStyle(.plain)
         }.font(.system(size: 10)).foregroundStyle(.secondary).padding(.horizontal, 18).frame(height: 29).background(.background)
+            .animation(Motion.animation(Motion.gentle, reduceMotion: reduceMotion), value: store.operationProgress)
     }
     private func folderView(_ note: Note) -> some View {
         let children = store.workspace.children(note.id)
@@ -507,6 +511,7 @@ struct NoteTree: Identifiable {
 }
 
 @MainActor struct AttachmentReader: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var store: AppStore
     let noteID: UUID
     let block: Block
@@ -550,7 +555,7 @@ struct NoteTree: Identifiable {
                         }.pickerStyle(.segmented).frame(maxWidth: 300)
                         Spacer()
                         if current.kind == .pdf {
-                            Button { showingThumbnails.toggle() } label: {
+                            Button { Motion.perform(reduceMotion: reduceMotion) { showingThumbnails.toggle() } } label: {
                                 Label(showingThumbnails ? "返回阅读" : "缩略图", systemImage: showingThumbnails ? "doc.richtext" : "square.grid.2x2")
                             }.buttonStyle(.bordered).accessibilityIdentifier("reader-thumbnails-toggle")
                             Button { turnPage(-1) } label: { Image(systemName: "chevron.left") }.disabled(!paging.hasPrevious).accessibilityLabel("上一页")
@@ -570,9 +575,10 @@ struct NoteTree: Identifiable {
                     Divider()
                     if showingThumbnails && current.kind == .pdf {
                         PDFThumbnailGridView(store: store, block: current, currentPage: page, pageCount: pageCount) { target in
-                            showingThumbnails = false
+                            Motion.perform(reduceMotion: reduceMotion) { showingThumbnails = false }
                             jumpPage(target)
                         }
+                        .transition(.opacity.combined(with: .scale(scale: 0.985)))
                     } else if mode == "notebook", let notebook {
                         NotebookEditor(session: notebook, filename: current.assetName, documentZoom: $zoom,
                                        focus: { store.blockKeyboardFocus = false; store.formatting.clear() })
