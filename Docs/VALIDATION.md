@@ -1,6 +1,6 @@
-# 当前验证：Libere 0.7.7（build 37）
+# 当前验证：Libere 0.7.8（build 38）
 
-207 项 XCTest、3098 项原生检查、18 项桥接测试及 macOS SDK 构建全部通过。确认新增动效系统遵循「减弱动态效果」且不影响 0.5x–2.0x 低倍缩放原生指针命中、连续等比例缩放与随航笔迹零延迟，详见 [VALIDATION-0.7.7.md](VALIDATION-0.7.7.md)。下方保留历史版本记录；后续不再开发或验证原生 iPad 端。
+207 项 XCTest、3104 项原生检查、19 项桥接测试及 macOS SDK 构建全部通过。覆盖多窗口独立资料库隔离、重复文件夹打开拒绝、`AgentHub` 跨窗口 `workspaceID` 路由与 MCP 绑定，详见 [VALIDATION-0.7.8.md](VALIDATION-0.7.8.md)。下方保留历史版本记录；后续不再开发或验证原生 iPad 端。
 
 # 验证记录 · Libere 0.7.1
 

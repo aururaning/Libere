@@ -217,6 +217,12 @@ final class HTMLState { var html = "" }
         }
         return true
     }
+    func closeReaders(for store: AppStore) {
+        for (key, entry) in Array(readers) where key.store == ObjectIdentifier(store) {
+            entry.window.close()
+            readers.removeValue(forKey: key)
+        }
+    }
     /// A moved block keeps its reader window and navigation object. Only the
     /// document binding is replaced; no canvas or shared PDF scale is changed.
     func reconcileReaders(store: AppStore) {

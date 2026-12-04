@@ -105,6 +105,30 @@ import PDFKit
     check(store.note!.blocks[0].frame.height == 480 && store.note!.blocks[0].collapsed == false,"Expanding restores preview height")
     store.toggleCollapsed(compactID)
     check(store.note!.blocks[0].frame.height == 36 && store.note!.blocks[0].collapsed == true,"Collapsing persists title-only height")
+
+    // Multi-window registry and AgentHub workspaceID routing
+    let dirA = root.appendingPathComponent("WindowA"), dirB = root.appendingPathComponent("WindowB")
+    let bootA = Bootstrap(restoreOnInit: false, registerWindow: true), bootB = Bootstrap(restoreOnInit: false, registerWindow: true)
+    defer { bootA.closeWindow(); bootB.closeWindow() }
+    bootA.open(dirA, remember: false); bootB.open(dirB, remember: false)
+    for _ in 0..<200 where bootA.store == nil || bootB.store == nil { try await Task.sleep(nanoseconds: 10_000_000) }
+    check(bootA.store != nil && bootB.store != nil, "Two windows open distinct project directories concurrently")
+    check(!LibraryWindowRegistry.shared.canOpen(dirA, in: bootB.windowID), "Duplicate library open in another window is prevented")
+    let wsListRes = AgentHub.shared.route(try request("GET", "/v1/workspaces"))
+    let wsList = ((try JSONSerialization.jsonObject(with: wsListRes.body) as? [String: Any])?["workspaces"] as? [[String: Any]]) ?? []
+    check(wsList.count >= 2, "Agent /v1/workspaces lists all open windows")
+    let idA = bootA.agent!.service.workspaceID, idB = bootB.agent!.service.workspaceID
+    check(idA != idB, "Distinct project folders receive distinct workspaceIDs")
+    LibraryWindowRegistry.shared.activate(bootB.windowID)
+    let routedBody = try JSONSerialization.data(withJSONObject: ["tool": "create_page", "arguments": ["title": "WindowA 专属页"], "requestID": UUID().uuidString, "workspaceID": idA])
+    let routedRes = AgentHub.shared.route(try request("POST", "/v1/call", routedBody))
+    check(routedRes.status == 200
+          && bootA.store!.workspace.notes.contains(where: { $0.title == "WindowA 专属页" })
+          && !bootB.store!.workspace.notes.contains(where: { $0.title == "WindowA 专属页" }),
+          "AgentHub routes write by workspaceID to Window A even while Window B is active")
+    let statusA = AgentHub.shared.route(try request("GET", "/v1/status?workspaceID=" + idA))
+    let statusAJSON = try JSONSerialization.jsonObject(with: statusA.body) as? [String: Any]
+    check(statusAJSON?["workspaceID"] as? String == idA, "Query parameter routes /v1/status to requested window")
     let snapshot = store.workspace
     let dry = try call("layout_blocks",["pageID":compactPageID.uuidString,"expectedRevision":store.note!.revision.uuidString])
     check(dry["dryRun"] as? Bool == true && store.workspace == snapshot,"Dry run does not mutate revision, workspace or receipt")

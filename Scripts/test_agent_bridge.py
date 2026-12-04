@@ -18,8 +18,8 @@ class FakeClient(m.Client):
         self.library=None; self.current='workspace-A'; self.writes=True; self.calls=[]; self.error=None
     def request(self,path,payload=None,text=False):
         self.calls.append((path,payload))
-        if path=='/v1/status': return {'workspaceID':self.current,'allowWrites':self.writes,'libraryPath':self.library}
-        if path=='/v1/tools':
+        if path=='/v1/status' or path.startswith('/v1/status?'): return {'workspaceID':self.current,'allowWrites':self.writes,'libraryPath':self.library}
+        if path=='/v1/tools' or path.startswith('/v1/tools?'):
             tools=json.loads((ROOT/'Sources/MarginNotes/Resources/agent_tools.json').read_text())
             return {'tools':[t for t in tools if self.writes or t['name'] not in m.WRITES]}
         if path=='/v1/rules': return '# 规范'
@@ -111,5 +111,10 @@ class BridgeTests(unittest.TestCase):
         client=m.Client(token='a'*64); client.opener=Opener()
         with self.assertRaises(m.APIError) as caught: client.request('/v1/call',{})
         self.assertEqual(caught.exception.code,'revision_conflict'); self.assertEqual(client.opener.calls,1)
+    def test_explicit_workspace_id_env_queries_target_window(self):
+        client=FakeClient(); client.workspace_id='workspace-B'; client.current='workspace-B'
+        status=client.status()
+        self.assertEqual(status['workspaceID'],'workspace-B')
+        self.assertTrue(any(p=='/v1/status?workspaceID=workspace-B' for p,_ in client.calls))
 
 if __name__=='__main__': unittest.main()

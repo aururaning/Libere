@@ -109,7 +109,73 @@ enum WorkspaceLocation {
     }
 }
 
+@MainActor final class LibraryWindowRegistry: ObservableObject {
+    static let shared = LibraryWindowRegistry()
+    struct Entry {
+        let id: UUID
+        weak var bootstrap: Bootstrap?
+        var rootURL: URL?
+        var service: AgentDocumentService?
+    }
+    @Published private(set) var entries: [UUID: Entry] = [:]
+    @Published var activeWindowID: UUID?
+
+    var activeBootstrap: Bootstrap? {
+        if let activeWindowID, let entry = entries[activeWindowID]?.bootstrap { return entry }
+        return entries.values.compactMap(\.bootstrap).first
+    }
+
+    var activeService: AgentDocumentService? {
+        if let activeWindowID, let service = entries[activeWindowID]?.service { return service }
+        return entries.values.compactMap(\.service).first
+    }
+
+    func register(_ bootstrap: Bootstrap) {
+        entries[bootstrap.windowID] = Entry(id: bootstrap.windowID, bootstrap: bootstrap, rootURL: nil, service: nil)
+        if activeWindowID == nil { activeWindowID = bootstrap.windowID }
+    }
+
+    func activate(_ windowID: UUID) {
+        guard entries[windowID] != nil else { return }
+        if activeWindowID != windowID { activeWindowID = windowID }
+    }
+
+    func canOpen(_ url: URL, in windowID: UUID) -> Bool {
+        let canonical = url.standardizedFileURL.resolvingSymlinksInPath()
+        return !entries.values.contains { entry in
+            entry.id != windowID && entry.rootURL?.standardizedFileURL.resolvingSymlinksInPath() == canonical
+        }
+    }
+
+    func update(windowID: UUID, rootURL: URL?, service: AgentDocumentService?) {
+        guard var entry = entries[windowID] else { return }
+        entry.rootURL = rootURL
+        entry.service = service
+        entries[windowID] = entry
+        if rootURL != nil { activeWindowID = windowID }
+    }
+
+    func unregister(_ windowID: UUID) {
+        entries.removeValue(forKey: windowID)
+        if activeWindowID == windowID {
+            activeWindowID = entries.values.first(where: { $0.rootURL != nil })?.id ?? entries.keys.first
+        }
+    }
+
+    func service(forWorkspaceID workspaceID: String) -> AgentDocumentService? {
+        entries.values.first { $0.service?.workspaceID == workspaceID }?.service
+    }
+
+    var openWorkspaces: [(service: AgentDocumentService, active: Bool)] {
+        entries.values
+            .compactMap(\.service)
+            .sorted { $0.workspaceID < $1.workspaceID }
+            .map { service in (service, service.workspaceID == activeService?.workspaceID) }
+    }
+}
+
 @MainActor final class Bootstrap: ObservableObject {
+    let windowID = UUID()
     @Published var store: AppStore?
     @Published var error: String?
     @Published var showingStorage = false
@@ -125,12 +191,14 @@ enum WorkspaceLocation {
     private let loader: @Sendable (URL, String) async throws -> AppStore.StartupState
     private let guideDefaults: UserDefaults
     init(restoreOnInit: Bool = true,
+         registerWindow: Bool = false,
          guideDefaults: UserDefaults = .standard,
          loader: @escaping @Sendable (URL, String) async throws -> AppStore.StartupState = { root, device in
              try await Task.detached(priority: .userInitiated) { try AppStore.prepareStartup(root: root, device: device) }.value
          }) {
         self.loader = loader
         self.guideDefaults = guideDefaults
+        if registerWindow { LibraryWindowRegistry.shared.register(self) }
         guard restoreOnInit else { return }
         #if MARGIN_LOCAL_BUILD
         MacWindowCheck.beginStartup()
@@ -176,6 +244,9 @@ enum WorkspaceLocation {
         var adopted = false
         defer { if accessed && !adopted { url.stopAccessingSecurityScopedResource() } }
         do {
+            guard LibraryWindowRegistry.shared.canOpen(url, in: windowID) else {
+                throw openError("该资料库已在另一个窗口中打开，请直接切换到对应窗口。")
+            }
             if let id = store?.folderOverviewEditingID, store?.finishFolderOverviewEditing(noteID: id) == false {
                 throw openError("当前资料库还未保存成功，请先完成保存。")
             }
@@ -220,12 +291,31 @@ enum WorkspaceLocation {
             if activeAccess { activeURL?.stopAccessingSecurityScopedResource() }
             activeURL = url; activeAccess = accessed; adopted = true
             store = next; error = nil; showingStorage = false
-            agent = AgentController(store:next); agent?.resume()
+            let controller = AgentController(store: next, sharedHub: true)
+            agent = controller
+            LibraryWindowRegistry.shared.update(windowID: windowID, rootURL: url, service: controller.service)
+            controller.resume()
             isLoading = false; openTask = nil
             if !windowFixture {
                 showingGuideTip = GuidePresentation.consumeAutomaticPresentation(isNewLibrary: next.isNewLibrary, defaults: guideDefaults)
             }
         } catch { failed(error, request: request) }
+    }
+    func closeWindow() {
+        openTask?.cancel(); openTask = nil
+        if let id = store?.folderOverviewEditingID { _ = store?.finishFolderOverviewEditing(noteID: id) }
+        store?.finishBlockEditing()
+        _ = store?.saveEditors()
+        store?.stopKernels()
+        _ = store?.flush()
+        #if os(macOS)
+        if let store { PDFWindow.shared.closeReaders(for: store) }
+        #endif
+        agent?.stop()
+        if activeAccess { activeURL?.stopAccessingSecurityScopedResource() }
+        activeAccess = false; activeURL = nil
+        LibraryWindowRegistry.shared.unregister(windowID)
+        store = nil; agent = nil
     }
     private func openError(_ message: String) -> NSError {
         NSError(domain: "Workspace", code: 2, userInfo: [NSLocalizedDescriptionKey: message])

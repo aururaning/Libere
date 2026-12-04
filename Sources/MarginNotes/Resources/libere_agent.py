@@ -55,7 +55,8 @@ class Client:
         self.token = token if token is not None else os.environ.get('LIBERE_AGENT_TOKEN', '')
         if len(self.token) < 32 or any(ord(c) < 33 or ord(c) > 126 for c in self.token):
             raise APIError('missing_token', '请从 libere 的 Agent 接入窗口复制访问令牌。')
-        self.workspace_id = None
+        self.workspace_id = os.environ.get('LIBERE_WORKSPACE_ID') or None
+        self.pinned_workspace = self.workspace_id
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
 
     def request(self, path, payload=None, text=False):
@@ -81,7 +82,8 @@ class Client:
         raise AssertionError('unreachable')
 
     def status(self):
-        status = self.request('/v1/status')
+        query = ('?workspaceID=' + urllib.parse.quote(self.workspace_id)) if self.workspace_id else ''
+        status = self.request('/v1/status' + query)
         current = status.get('workspaceID')
         if not isinstance(current, str) or not current:
             raise APIError('invalid_status', '接口没有返回资料库身份。')
@@ -93,7 +95,8 @@ class Client:
 
     def tools(self):
         status = self.status()
-        tools = copy.deepcopy(self.request('/v1/tools')['tools'])
+        query = ('?workspaceID=' + urllib.parse.quote(self.workspace_id)) if self.workspace_id else ''
+        tools = copy.deepcopy(self.request('/v1/tools' + query)['tools'])
         for item in tools:
             if item['name'] in WRITES:
                 item['inputSchema']['properties']['requestID'] = {

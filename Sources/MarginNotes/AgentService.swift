@@ -30,12 +30,28 @@ import MarginCore
     func handle(_ request: AgentHTTPRequest) -> AgentHTTPResponse {
         do {
             guard let store else { throw AgentFailure(503, "workspace_closed", "资料库已关闭。") }
+            let targetPath = request.head.target.split(separator: "?", maxSplits: 1).first.map(String.init) ?? request.head.target
             if request.head.method == "GET" {
-                switch request.head.target {
+                switch targetPath {
                 case "/v1/status":
-                    return try json(["name": AppBrand.name, "apiVersion": "1", "workspaceID": workspaceID,
-                                     "workspaceName": store.repository.root.lastPathComponent, "libraryPath": store.repository.root.path, "allowWrites": allowWrites,
-                                     "maxAttachmentBytes": AgentLimits.attachmentBytes, "maxBlocksPerCall": AgentLimits.blocksPerCall])
+                    let open = LibraryWindowRegistry.shared.openWorkspaces.map { item -> [String: Any] in
+                        [
+                            "workspaceID": item.service.workspaceID,
+                            "workspaceName": item.service.store?.repository.root.lastPathComponent ?? "",
+                            "libraryPath": item.service.store?.repository.root.path ?? "",
+                            "active": item.active,
+                            "allowWrites": item.service.allowWrites
+                        ]
+                    }
+                    var payload: [String: Any] = [
+                        "name": AppBrand.name, "apiVersion": "1", "workspaceID": workspaceID,
+                        "workspaceName": store.repository.root.lastPathComponent,
+                        "libraryPath": store.repository.root.path, "allowWrites": allowWrites,
+                        "maxAttachmentBytes": AgentLimits.attachmentBytes,
+                        "maxBlocksPerCall": AgentLimits.blocksPerCall
+                    ]
+                    if !open.isEmpty { payload["openWorkspaces"] = open }
+                    return try json(payload)
                 case "/v1/tools":
                     let object = try JSONSerialization.jsonObject(with: Data(contentsOf: resources.appendingPathComponent("agent_tools.json"))) as? [[String: Any]] ?? []
                     return try json(["tools": object.filter { allowWrites || !writeTools.contains($0["name"] as? String ?? "") }])
@@ -46,7 +62,7 @@ import MarginCore
                 default: throw AgentFailure(404, "not_found", "接口不存在。")
                 }
             }
-            guard request.head.target == "/v1/call" else { throw AgentFailure(404, "not_found", "接口不存在。") }
+            guard targetPath == "/v1/call" else { throw AgentFailure(404, "not_found", "接口不存在。") }
             return try call(request.body)
         } catch let error as AgentFailure { return .failure(error) }
         catch is DecodingError { return .failure(AgentFailure(400, "invalid_arguments", "参数类型或必填字段无效。")) }
