@@ -546,11 +546,14 @@ import MarginCore
         liveMagnifying = false; requestedZoom = magnification
         didZoom(Double(magnification))
     }
-    func update(pageID: UUID, size: CGSize, zoom: Double, fitting: Bool, content: AnyView) {
+    private var lastScrollResetKey: String?
+    func update(pageID: UUID, size: CGSize, zoom: Double, fitting: Bool, scrollResetKey: String? = nil, content: AnyView) {
         defer { reportVisibleRect() }
         let changedPage = self.pageID != pageID
+        let resetScroll = !changedPage && scrollResetKey != nil && lastScrollResetKey != scrollResetKey
         if changedPage { pointerInteraction?.cancel(); lastCanvasPointerInWindow = nil }
         self.pageID = pageID
+        self.lastScrollResetKey = scrollResetKey
         let origin = contentView.bounds.origin
         if paper.frame.size != size {
             paper.setFrameSize(size); host.frame = CGRect(origin: .zero, size: size)
@@ -569,6 +572,11 @@ import MarginCore
                 let visible = documentVisibleRect
                 setMagnification(scale, centeredAt: NSPoint(x: visible.midX, y: visible.midY))
             }
+        }
+        if resetScroll {
+            let top = contentView.constrainBoundsRect(NSRect(origin: .zero, size: contentView.bounds.size)).origin
+            contentView.scroll(to: top)
+            reflectScrolledClipView(contentView)
         }
         centerCanvas()
     }
@@ -590,6 +598,7 @@ import MarginCore
     var didReveal: (() -> Void)? = nil
     var minimumZoom = 0.25
     var maximumZoom = 6.0
+    var scrollResetKey: String? = nil
     func makeNSView(context: Context) -> CanvasScrollView { CanvasScrollView(frame: .zero) }
     func updateNSView(_ view: CanvasScrollView, context: Context) {
         view.didZoom = didZoom
@@ -605,7 +614,7 @@ import MarginCore
         if attachmentBlockID != nil {
             view.backgroundColor = .white; view.contentView.backgroundColor = .white
         }
-        view.update(pageID: pageID, size: size, zoom: zoom, fitting: fitting, content: content)
+        view.update(pageID: pageID, size: size, zoom: zoom, fitting: fitting, scrollResetKey: scrollResetKey, content: content)
         if let revealRect {
             view.reveal(revealRect)
             if let didReveal { DispatchQueue.main.async { didReveal() } }

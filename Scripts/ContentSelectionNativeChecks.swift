@@ -1,3 +1,4 @@
+import PDFKit
 import SwiftUI
 @MainActor private struct SelectionCanvasFixture: View {
     @ObservedObject var store: AppStore
@@ -44,6 +45,15 @@ import SwiftUI
     check(field.selectedRange().length == field.string.utf16.count, "Other focused text fields keep normal native select-all behavior")
     field.removeFromSuperview(); store.selectBlock(block.id); store.selectAllFocused(in: window); store.clearBlockSelection(); try await settle()
     check(store.editingBlockID == nil && store.blockSelection == nil, "A delayed selection cannot resurrect an editor after deselection")
+
+    let pdfPage = PDFPage()
+    let pdfView = SinglePagePDFView(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
+    pdfView.update(page: pdfPage)
+    host.addSubview(pdfView); window.makeFirstResponder(pdfView)
+    store.clearBlockSelection(); try await settle()
+    check(pdfView.currentSelection == nil && !(window.firstResponder is SinglePagePDFView),
+          "Clearing canvas selection also clears PDF text selection and resigns PDF focus")
+    pdfView.removeFromSuperview()
     print("PASS: \(count) selected-content shortcuts and first-line pointer isolation assertions")
     return count
 }

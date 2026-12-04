@@ -23,8 +23,13 @@ enum PDFPageDrawing {
 /// Each surface owns one copied PDFPage and its PDFKit selection/scale state.
 /// The enclosing CanvasViewport supplies fitting and zoom; PDFKit stays at 1x.
 @MainActor final class SinglePagePDFView: PDFView {
+    static let clearTextSelectionNotification = Notification.Name("LibereClearPDFTextSelection")
+    static func clearAllTextSelections(except kept: PDFView? = nil) {
+        NotificationCenter.default.post(name: clearTextSelectionNotification, object: kept)
+    }
     private weak var sourcePage: PDFPage?
     private(set) var displayedPage: PDFPage?
+    private var clearObserver: NSObjectProtocol?
     override init(frame: NSRect) {
         super.init(frame: frame)
         autoScales = false; displayMode = .singlePage; displayDirection = .vertical
@@ -32,11 +37,24 @@ enum PDFPageDrawing {
         displayBox = .cropBox; backgroundColor = .white
         minScaleFactor = 1; maxScaleFactor = 1; scaleFactor = 1
         setAccessibilityIdentifier("single-page-pdf")
+        clearObserver = NotificationCenter.default.addObserver(forName: Self.clearTextSelectionNotification, object: nil, queue: .main) { [weak self] notification in
+            MainActor.assumeIsolated {
+                guard let self, (notification.object as AnyObject?) !== self else { return }
+                self.clearSelection()
+                if let responder = self.window?.firstResponder as? NSView, responder === self || responder.isDescendant(of: self) {
+                    self.window?.makeFirstResponder(nil)
+                }
+            }
+        }
+    }
+    deinit {
+        if let clearObserver { NotificationCenter.default.removeObserver(clearObserver) }
     }
     required init?(coder: NSCoder) { fatalError("Use init(frame:)") }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     func update(page: PDFPage) {
         if sourcePage !== page {
+            clearSelection()
             guard let copy = page.copy() as? PDFPage else { return }
             let owned = PDFDocument(); owned.insert(copy, at: 0)
             sourcePage = page; displayedPage = copy; document = owned

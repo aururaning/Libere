@@ -113,12 +113,16 @@ import MarginCore
         interactingBlockID = nil
         multiSelection.selectOnly(id)
         guard note?.blocks.contains(where: { $0.id == id }) == true else { return }
+        let changed = blockSelection != id
         finishBlockEditing()
         if draggingBlockID != id { draggingBlockID = nil }
         tool = .select; blockSelection = id; sidebarHasFocus = false
         blockKeyboardFocus = keyboard
         if keyboard { keyboardFocusRequest = UUID() }
         formatting.clear()
+        #if os(macOS)
+        if changed { SinglePagePDFView.clearAllTextSelections() }
+        #endif
     }
 
     func clearBlockSelection() {
@@ -129,6 +133,9 @@ import MarginCore
         draggingBlockID = nil
         blockSelection = nil; blockKeyboardFocus = false; sidebarHasFocus = false
         tool = .select; formatting.clear()
+        #if os(macOS)
+        SinglePagePDFView.clearAllTextSelections()
+        #endif
     }
 
     @discardableResult func beginBlockDrag(_ id: UUID, at point: CGPoint? = nil, resizing: Bool = false) -> Bool {

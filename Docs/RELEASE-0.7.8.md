@@ -8,10 +8,12 @@
 - **多窗口 Agent 精准识别**：`AgentHub` 共享监听本机端口，提供 `/v1/workspaces` 查看全部打开窗口；`/v1/status`、`/v1/tools` 与 `/v1/call` 支持通过 `workspaceID` 精准路由至目标窗口，「Agent 接入…」复制的 MCP 配置自动附带 `LIBERE_WORKSPACE_ID`。
 - **修复设置开关视觉同步**：修复「存储位置与设置」弹窗中「选中块滑到底/顶后继续滑动画布」勾选状态未随点击实时刷新的问题。
 
+- **修复预览模块与翻页体验**：修复 PDF 预览选中文字后点击画布/空白处无法取消选中的问题；无论页面内还是阅读器放大预览，翻页后均保留缩放并自动回到新页面顶部；修复 `WKWebView` 消息处理器内存泄漏、Office 外部编辑回切自动刷新预览与网页块错误条残留。
+
 ## 验证
 
-207 项 XCTest、3104 项原生检查、19 项桥接测试和 macOS SDK 构建通过。正式安装包 `Libere-0.7.8-arm64.pkg` 已解包逐文件比对及严格签名校验，`LIBERE_INPUT_TRACE` 未编入正式版。
+207 项 XCTest、3105 项原生检查、19 项桥接测试和 macOS SDK 构建通过。正式安装包 `Libere-0.7.8-arm64.pkg` 已解包逐文件比对及严格签名校验，`LIBERE_INPUT_TRACE` 未编入正式版。
 
 ## 安装
 
-保存并退出旧版后安装 `Libere-0.7.8-arm64.pkg`（Apple Silicon Mac，macOS 14 及以上，SHA-256：`03e2a7c5f260ad89c74bcf9a9165efcaddd457862cd7dbaca3163d5e5f53c983`）。安装包为临时签名（`ad-hoc`），尚未经过 Apple 公证；首次打开若提示未验证开发者，可在系统「隐私与安全性」中点击仍要打开。
+保存并退出旧版后安装 `Libere-0.7.8-arm64.pkg`（Apple Silicon Mac，macOS 14 及以上，SHA-256：`0d075524217945a5c21284caf437396d99a94726ee7fba5f31a7beb08a5e2da5`）。安装包为临时签名（`ad-hoc`），尚未经过 Apple 公证；首次打开若提示未验证开发者，可在系统「隐私与安全性」中点击仍要打开。

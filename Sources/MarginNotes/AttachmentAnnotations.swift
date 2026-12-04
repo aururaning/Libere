@@ -82,19 +82,22 @@ import MarginCore
                     ? min(viewport.size.width / paperSize.width, viewport.size.height / paperSize.height)
                     : viewport.size.width / paperSize.width))
                 let documentScale = scale * (zoomChanged == nil ? 1 : ReaderDocumentLayout.scale(zoom))
+                let resetKey = "\(block.attachmentContentIdentity)-\(page)"
                 if let zoomChanged {
                     CanvasViewport(pageID: block.id,
                                    size: paperSize,
                                    zoom: Double(documentScale), fitting: false, didZoom: { zoomChanged($0 / Double(scale)) },
                                    content: AnyView(document(scale: documentScale)),
                                    routesMagnification: true, didClickDesk: clearTextSelection,
-                                   minimumZoom: Double(min(0.25, scale * 0.25)), maximumZoom: Double(max(6, scale * 6)))
+                                   minimumZoom: Double(min(0.25, scale * 0.25)), maximumZoom: Double(max(6, scale * 6)),
+                                   scrollResetKey: resetKey)
                 } else {
                     CanvasViewport(pageID: block.id,
                                    size: paperSize,
                                    zoom: Double(scale), fitting: false, didZoom: { _ in },
                                    content: AnyView(document(scale: scale)), attachmentBlockID: block.id,
-                                   minimumZoom: Double(min(0.25, scale)), maximumZoom: Double(max(6, scale)))
+                                   minimumZoom: Double(min(0.25, scale)), maximumZoom: Double(max(6, scale)),
+                                   scrollResetKey: resetKey)
                 }
             } else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
         }
@@ -180,7 +183,12 @@ import MarginCore
         #endif
         store.formatting.clear()
     }
-    private func clearTextSelection() { commitTextInput(id: selectedTextID); selectedTextID = nil }
+    private func clearTextSelection() {
+        commitTextInput(id: selectedTextID); selectedTextID = nil
+        #if os(macOS)
+        SinglePagePDFView.clearAllTextSelections()
+        #endif
+    }
     private func deleteSelectedText() {
         guard let id = selectedTextID, store.prepareAttachmentNavigation() else { return }
         store.checkpoint(destination); store.editPage(destination) { $0.texts.removeAll { $0.id == id } }

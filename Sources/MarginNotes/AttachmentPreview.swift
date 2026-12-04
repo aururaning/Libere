@@ -63,6 +63,7 @@ struct GenericFileDescriptor: Equatable {
     private var currentURL: URL?
     private var lastStamp: (Date?, UInt64?)?
     private var isTornDown = false
+    private var keyObserver: NSObjectProtocol?
     var allowsInteraction = false
     override var isFlipped: Bool { true }
     override init(frame frameRect: NSRect) {
@@ -80,8 +81,15 @@ struct GenericFileDescriptor: Equatable {
     }
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        guard window != nil, !isTornDown else { return }
+        if let keyObserver { NotificationCenter.default.removeObserver(keyObserver); self.keyObserver = nil }
+        guard let window, !isTornDown else { return }
+        keyObserver = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.syncPreviewItem() }
+        }
         syncPreviewItem()
+    }
+    deinit {
+        if let keyObserver { NotificationCenter.default.removeObserver(keyObserver) }
     }
     override func hitTest(_ point: NSPoint) -> NSView? {
         allowsInteraction ? super.hitTest(point) : nil
@@ -214,6 +222,22 @@ struct GenericFileDescriptor: Equatable {
 #if os(macOS)
 @MainActor final class AttachmentContentWebView: WKWebView {
     var scrollsWithPaper = false
+    private var clearObserver: NSObjectProtocol?
+    override init(frame: CGRect, configuration: WKWebViewConfiguration) {
+        super.init(frame: frame, configuration: configuration)
+        clearObserver = NotificationCenter.default.addObserver(forName: SinglePagePDFView.clearTextSelectionNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if let responder = self.window?.firstResponder as? NSView, responder === self || responder.isDescendant(of: self) {
+                    self.window?.makeFirstResponder(nil)
+                }
+            }
+        }
+    }
+    required init?(coder: NSCoder) { fatalError("Use init(frame:configuration:)") }
+    deinit {
+        if let clearObserver { NotificationCenter.default.removeObserver(clearObserver) }
+    }
     override func scrollWheel(with event: NSEvent) {
         if scrollsWithPaper {
             var current = superview
@@ -233,7 +257,12 @@ struct GenericFileDescriptor: Equatable {
     func updateNSView(_ view: WKWebView, context: Context) {
         WebVectorScale.apply(to: view)
         (view as? AttachmentContentWebView)?.scrollsWithPaper = heightChanged != nil
-        context.coordinator.heightChanged = heightChanged; context.coordinator.load(html, in: view)
+        context.coordinator.heightChanged = heightChanged
+        context.coordinator.load(html, in: view)
+    }
+    static func dismantleNSView(_ view: WKWebView, coordinator: AttachmentNavigation) {
+        view.configuration.userContentController.removeScriptMessageHandler(forName: "libereAttachmentHeight")
+        coordinator.heightChanged = nil
     }
 }
 #else

@@ -120,6 +120,7 @@ extension AppStore {
                             baseURL: WebLink.url(block.linkHTMLBaseURL ?? "") ?? url,
                             encoding: block.linkEncoding ?? "utf-8", state: browser)
                     .id(mode)
+                    .onChange(of: mode) { _, _ in browser.error = nil }
                     .overlay(alignment: .bottom) {
                         if let error = browser.error { Text(error).font(.caption).padding(8).background(.regularMaterial) }
                     }
